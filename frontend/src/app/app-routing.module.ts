@@ -5,6 +5,7 @@ import { ItemShopComponent } from './pages/item-shop/item-shop.component';
 
 const routes: Routes = [
   // { path: 'socket-events', loadChildren: () => import('./pages/socket-events/socket-events.module').then(m => m.SocketEventsModule) },
+  { path: 'mirror', loadChildren: () => import('./pages/try-on/try-on.module').then(m => m.TryOnModule) },
   { path: 'tasks', loadChildren: () => import('./pages/tasks/tasks.module').then(m => m.TasksModule) },
   { path: 'home', loadChildren: () => import('./pages/home/home.module').then(m => m.HomeModule) },
   { path: 'item-shop', component: ItemShopComponent},

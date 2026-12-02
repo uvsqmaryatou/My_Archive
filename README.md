@@ -67,6 +67,10 @@ ng serve
 ng serve --host 0.0.0.0
 ```
 
+### Virtual mirror
+
+Open the frontend on `localhost` or HTTPS, then choose **Try on mirror** for an item. The mirror also lists saved archive items so you can select them without returning to the main archive. Combine items from different try-on types in one look; selecting another item of the same type replaces the current one. Start voice control from the mirror and allow microphone access, then try commands such as “add the Sunday blazer,” “remove the shoulder bag,” “turn on camera,” “suggest green T-shirts,” or “save this look.” Add/remove commands match saved item names and metadata; if more than one item matches, say the full item name. The mirror speaks yes/no questions and can use your answers to confirm a search, keep or skip a suggestion, or save a look. Camera and microphone permissions are still controlled by the browser; voice cannot bypass them. Browser speech recognition support varies, and its speech service may process voice input online. Face and pose landmarks are processed in the browser; the webcam stream is not uploaded or recorded. MediaPipe models are downloaded on first use. Voice searches use saved archive items stored in the browser and match item names, categories, and colors. The webcam overlays are temporary 2D category previews, not exact garment-fit simulations.
+
 For backend, inside *`backend`* folder:
 > Run backend:
 ```sh

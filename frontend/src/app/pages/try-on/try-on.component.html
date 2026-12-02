@@ -1,0 +1,168 @@
+<main class="try-on-page">
+  <header class="try-on-header">
+    <a class="try-on-brand" routerLink="/home" aria-label="Back to The Archive">THE ARCHIVE</a>
+    <div class="try-on-heading">
+      <span class="try-on-kicker">VIRTUAL MIRROR</span>
+      <strong>{{ itemName || 'Live try-on' }}</strong>
+    </div>
+    <button class="camera-toggle" type="button" *ngIf="cameraActive" (click)="stopCamera()">Stop camera</button>
+  </header>
+
+  <div class="try-on-layout">
+    <section class="camera-panel" aria-label="Webcam preview">
+      <div class="camera-stage">
+        <div class="camera-live-layer">
+          <video #cameraVideo autoplay muted playsinline aria-label="Live webcam feed"></video>
+          <svg
+            class="try-on-overlay"
+            [attr.viewBox]="viewBox"
+            preserveAspectRatio="xMidYMid slice"
+            aria-hidden="true">
+            <ng-container *ngFor="let item of overlayItems">
+              <ng-container [ngSwitch]="overlayKindForItem(item)">
+                <g *ngSwitchCase="'glasses'" class="overlay-glasses">
+                  <ellipse *ngIf="leftLens as lens" [attr.cx]="lens.cx" [attr.cy]="lens.cy" [attr.rx]="lens.rx" [attr.ry]="lens.ry"></ellipse>
+                  <ellipse *ngIf="rightLens as lens" [attr.cx]="lens.cx" [attr.cy]="lens.cy" [attr.rx]="lens.rx" [attr.ry]="lens.ry"></ellipse>
+                  <path [attr.d]="glassesBridge"></path>
+                </g>
+                <g *ngSwitchCase="'top'">
+                  <polygon *ngIf="upperBodyPolygon" [attr.points]="upperBodyPolygon" [attr.fill]="overlayColorFor(item.color)"></polygon>
+                </g>
+                <g *ngSwitchCase="'dress'">
+                  <polygon *ngIf="dressPolygon" [attr.points]="dressPolygon" [attr.fill]="overlayColorFor(item.color)"></polygon>
+                </g>
+                <g *ngSwitchCase="'shoes'" class="overlay-shoes">
+                  <ellipse *ngIf="leftShoe as shoe" [attr.cx]="shoe.x" [attr.cy]="shoe.y + 8" rx="43" ry="17" [attr.fill]="overlayColorFor(item.color)"></ellipse>
+                  <ellipse *ngIf="rightShoe as shoe" [attr.cx]="shoe.x" [attr.cy]="shoe.y + 8" rx="43" ry="17" [attr.fill]="overlayColorFor(item.color)"></ellipse>
+                </g>
+                <g *ngSwitchCase="'bag'" class="overlay-bag">
+                  <ng-container *ngIf="bagShape as bag">
+                    <path [attr.d]="bag.strap"></path>
+                    <rect [attr.x]="bag.x" [attr.y]="bag.y" [attr.width]="bag.width" [attr.height]="bag.height" rx="12" [attr.fill]="overlayColorFor(item.color)"></rect>
+                  </ng-container>
+                </g>
+                <g *ngSwitchDefault class="overlay-accessory">
+                  <path [attr.d]="necklacePath"></path>
+                  <circle *ngIf="necklacePendant as pendant" [attr.cx]="pendant.x" [attr.cy]="pendant.y" r="8"></circle>
+                </g>
+              </ng-container>
+            </ng-container>
+          </svg>
+        </div>
+
+        <div class="camera-placeholder" *ngIf="!cameraActive">
+          <div class="camera-placeholder-icon" aria-hidden="true">◎</div>
+          <p>Your live mirror.</p>
+          <span>The camera starts only after you grant permission.</span>
+          <button type="button" class="camera-start" [disabled]="cameraStarting" (click)="startCamera()">
+            {{ cameraStarting ? 'Starting…' : 'Enable camera' }}
+          </button>
+        </div>
+
+        <div class="camera-status" *ngIf="cameraActive">
+          <span class="camera-status-dot"></span>
+          {{ faceDetected || bodyDetected ? 'TRACKING ACTIVE' : 'SEARCHING FOR FACE / BODY' }}
+        </div>
+        <div class="camera-error" *ngIf="errorMessage" role="alert">{{ errorMessage }}</div>
+        <div class="camera-hint" *ngIf="cameraActive && !faceDetected && !bodyDetected">
+          Stand in the center of the frame
+        </div>
+      </div>
+      <p class="camera-privacy">Video is processed locally in your browser. It is never sent or recorded.</p>
+    </section>
+
+    <aside class="try-on-details">
+      <div class="item-preview" *ngIf="itemName; else chooseItem">
+        <p class="try-on-kicker">{{ selectedItems.length > 1 ? 'YOUR LOOK' : 'SELECTED ITEM' }}</p>
+        <img *ngIf="itemImage" [src]="itemImage" [alt]="itemName">
+        <div class="item-copy">
+          <h1>{{ itemName }}</h1>
+          <p>{{ itemCategory }}<span *ngIf="itemColor"> · {{ itemColor }}</span></p>
+        </div>
+      </div>
+      <ng-template #chooseItem>
+        <div class="item-empty">
+          <p class="try-on-kicker">CHOOSE AN ITEM</p>
+          <h1>Your wardrobe,<br>in the mirror.</h1>
+          <p>Select “Try on mirror” from Discover or My archive to display an item here.</p>
+        </div>
+      </ng-template>
+
+      <div class="tracking-card">
+        <span class="tracking-icon" aria-hidden="true">⌖</span>
+        <div>
+          <strong>{{ itemName ? 'Virtual try-on' : 'Live tracking' }}</strong>
+          <p>{{ statusMessage }}</p>
+        </div>
+      </div>
+
+      <section class="voice-control" aria-label="Voice controls">
+        <div class="voice-control-heading">
+          <div>
+            <p class="try-on-kicker">VOICE MIRROR</p>
+            <strong>{{ voiceListening ? 'Listening' : 'Talk to your mirror' }}</strong>
+          </div>
+          <button
+            type="button"
+            [disabled]="!voiceSupported"
+            (click)="toggleVoiceControl()">
+            {{ voiceListening ? 'Stop listening' : 'Start listening' }}
+          </button>
+        </div>
+        <p class="voice-status" aria-live="polite">{{ voiceStatus }}</p>
+        <p class="voice-examples">Try “add the Sunday blazer”, “remove the shoulder bag”, “turn on camera”, or “save this look”.</p>
+        <p class="voice-question" *ngIf="voiceQuestion" aria-live="assertive">{{ voiceQuestion }}</p>
+        <p class="voice-transcript" *ngIf="lastVoiceCommand">Heard: “{{ lastVoiceCommand }}”</p>
+        <p class="voice-privacy">Microphone access is required. Your browser’s speech service may process voice input online.</p>
+      </section>
+
+      <section class="mirror-archive" aria-label="Saved items in your personal archive">
+        <div class="mirror-archive-heading">
+          <div>
+            <p class="try-on-kicker">MY ARCHIVE</p>
+            <strong>Saved items</strong>
+          </div>
+          <span>{{ savedArchiveItems.length }} saved</span>
+        </div>
+        <p class="mirror-archive-hint">
+          {{ selectedItems.length }} in your look. Add items from different types; another item of the same type replaces it.
+        </p>
+        <div class="mirror-archive-list" *ngIf="savedArchiveItems.length > 0; else noSavedArchiveItems">
+          <button
+            class="mirror-archive-item"
+            [class.selected]="isArchiveItemSelected(item)"
+            [attr.aria-pressed]="isArchiveItemSelected(item)"
+            type="button"
+            *ngFor="let item of savedArchiveItems"
+            (click)="selectArchiveItem(item)">
+            <img [src]="item.image" [alt]="item.name">
+            <span class="mirror-archive-copy">
+              <strong>{{ item.name }}</strong>
+              <small>{{ item.designer }} · {{ item.category }} · {{ item.color }}</small>
+            </span>
+            <span class="mirror-archive-action">{{ isArchiveItemSelected(item) ? 'Remove' : 'Add to look' }}</span>
+          </button>
+        </div>
+        <ng-template #noSavedArchiveItems>
+          <p class="mirror-archive-empty">You have no saved items yet. Save pieces from Discover to find them here.</p>
+          <a class="mirror-archive-link" routerLink="/home" [queryParams]="{ view: 'archive' }">Open My archive →</a>
+        </ng-template>
+      </section>
+
+      <button
+        *ngIf="cameraActive && errorMessage"
+        class="save-look-button"
+        type="button"
+        (click)="startCamera()">Retry tracking</button>
+      <button
+        *ngIf="cameraActive && selectedItems.length > 0"
+        class="save-look-button"
+        type="button"
+        [disabled]="saved"
+        (click)="saveLook()">
+        {{ saved ? '✓ Saved to My archive' : 'Save this look' }}
+      </button>
+      <a class="back-to-archive" routerLink="/home" [queryParams]="{ view: 'archive' }">Back to My archive <span aria-hidden="true">→</span></a>
+    </aside>
+  </div>
+</main>

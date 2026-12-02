@@ -1,3 +1,177 @@
-<div class="container mt-5">
-  <h4>This is the home page!</h4>
-</div>
+<main class="archive-page">
+  <section class="page-intro" *ngIf="activeView === 'discover'">
+    <div>
+      <p class="eyebrow">YOUR PERSONAL STYLE EDIT</p>
+      <h1>Good morning, Sofia<span>.</span></h1>
+      <p class="intro-copy">A few thoughtful finds for wherever today takes you.</p>
+    </div>
+    <div class="date-note"><span class="status-dot"></span> YOUR ARCHIVE, UPDATED TODAY</div>
+  </section>
+
+  <section class="page-intro" *ngIf="activeView === 'archive'">
+    <div>
+      <p class="eyebrow">KEPT CLOSE, WORN OFTEN</p>
+      <h1>My archive<span>.</span></h1>
+      <p class="intro-copy">Everything you love, together in one place.</p>
+    </div>
+    <button class="button button-dark" type="button" (click)="addPiece()">＋ Add a piece</button>
+  </section>
+
+  <section class="page-intro mirror-intro" *ngIf="activeView === 'mirror'">
+    <div>
+      <p class="eyebrow">YOUR PERSONAL SMART MIRROR</p>
+      <h1>The mirror<span>.</span></h1>
+      <p class="intro-copy">Try a new combination, without changing a thing.</p>
+    </div>
+    <div class="mirror-connected"><span class="status-dot"></span> MIRROR CONNECTED</div>
+  </section>
+
+  <ng-container [ngSwitch]="activeView">
+    <section class="discover-view" *ngSwitchCase="'discover'">
+      <div class="feature-layout">
+        <div class="feature-image-wrap">
+          <img
+            src="https://images.unsplash.com/photo-1539109136881-3be0616acf4b?auto=format&fit=crop&w=1500&q=90"
+            alt="A softly tailored look from the spring edit">
+          <div class="image-label"><span>THE SPRING EDIT</span><span>01 — 04</span></div>
+        </div>
+        <div class="feature-copy">
+          <p class="eyebrow">A STUDY IN SOFT TAILORING</p>
+          <h2>Pieces that make<br>getting dressed<br>feel like you.</h2>
+          <p class="feature-description">Considered layers, beautiful textures, and room to make it your own. Meet the new edit.</p>
+          <div class="feature-meta"><span>CURATED FOR SOFIA</span><span>4 PIECES</span></div>
+          <button class="text-button" type="button" (click)="selectView('archive')">
+            Explore your archive <span aria-hidden="true">→</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="section-heading">
+        <div>
+          <p class="eyebrow">A FEW THINGS TO LOVE</p>
+          <h2>Curated for you</h2>
+        </div>
+        <button class="text-button" type="button" (click)="selectView('archive')">
+          View your archive <span aria-hidden="true">→</span>
+        </button>
+      </div>
+      <div class="filter-row">
+        <button
+          *ngFor="let filter of filters"
+          type="button"
+          [class.selected]="activeFilter === filter"
+          (click)="activeFilter = filter">{{ filter }}</button>
+        <label class="search-field">
+          <span aria-hidden="true">⌕</span>
+          <input type="search" placeholder="Search pieces" [value]="searchTerm" (input)="setSearch($event)">
+        </label>
+      </div>
+      <div class="piece-grid">
+        <article class="piece-card" *ngFor="let item of visibleItems">
+          <div class="piece-image">
+            <img [src]="item.image" [alt]="item.name + ', ' + item.color">
+            <button
+              class="save-button"
+              [class.saved]="item.saved"
+              type="button"
+              [attr.aria-label]="item.saved ? 'Remove ' + item.name + ' from archive' : 'Save ' + item.name + ' to archive'"
+              (click)="toggleSaved(item)">{{ item.saved ? '♥' : '♡' }}</button>
+            <button class="mirror-button" type="button" (click)="sendToMirror(item)">Try on mirror</button>
+          </div>
+          <div class="piece-info">
+            <div><p class="piece-designer">{{ item.designer }}</p><h3>{{ item.name }}</h3></div>
+            <span class="piece-price">{{ item.price }}</span>
+          </div>
+          <p class="piece-detail">{{ item.color }} <span>·</span> {{ item.category }}</p>
+        </article>
+        <p class="empty-state" *ngIf="visibleItems.length === 0">No pieces match that search. Try another word or category.</p>
+      </div>
+    </section>
+
+    <section class="archive-view" *ngSwitchCase="'archive'">
+      <div class="archive-summary">
+        <div><span class="summary-number">{{ savedCount | number:'2.0' }}</span><span class="summary-label">pieces saved</span></div>
+        <p>A wardrobe that feels like<br>you, and only you.</p>
+      </div>
+      <div class="section-heading archive-heading">
+        <div><p class="eyebrow">YOUR CONSIDERED COLLECTION</p><h2>Everyday favourites</h2></div>
+        <label class="search-field">
+          <span aria-hidden="true">⌕</span>
+          <input type="search" placeholder="Search your archive" [value]="searchTerm" (input)="setSearch($event)">
+        </label>
+      </div>
+      <div class="filter-row archive-filters">
+        <button
+          *ngFor="let filter of filters"
+          type="button"
+          [class.selected]="activeFilter === filter"
+          (click)="activeFilter = filter">{{ filter }}</button>
+      </div>
+      <div class="piece-grid">
+        <article class="piece-card" *ngFor="let item of visibleItems">
+          <div class="piece-image">
+            <img [src]="item.image" [alt]="item.name + ', ' + item.color">
+            <button class="save-button saved" type="button" [attr.aria-label]="'Remove ' + item.name + ' from archive'" (click)="toggleSaved(item)">♥</button>
+            <button class="mirror-button" type="button" (click)="sendToMirror(item)">Try on mirror</button>
+          </div>
+          <div class="piece-info">
+            <div><p class="piece-designer">{{ item.designer }}</p><h3>{{ item.name }}</h3></div>
+            <span class="piece-price">{{ item.price }}</span>
+          </div>
+          <p class="piece-detail">{{ item.color }} <span>·</span> {{ item.category }}</p>
+        </article>
+        <p class="empty-state" *ngIf="visibleItems.length === 0">Nothing here yet. Save a piece you love to start your archive.</p>
+      </div>
+      <section class="saved-looks" *ngIf="savedLooks.length > 0">
+        <div class="section-heading">
+          <div><p class="eyebrow">YOUR OUTFIT IDEAS</p><h2>Saved combinations</h2></div>
+          <span class="saved-look-count">{{ savedLooks.length }} looks saved</span>
+        </div>
+        <div class="piece-grid">
+          <article class="piece-card" *ngFor="let look of savedLooks">
+            <div class="piece-image">
+              <img [src]="look.image" [alt]="look.title">
+              <button class="save-button saved" type="button" [attr.aria-label]="'Remove ' + look.title + ' from archive'" (click)="removeSavedLook(look)">♥</button>
+            </div>
+            <div class="piece-info">
+              <div><p class="piece-designer">SAVED LOOK</p><h3>{{ look.title }}</h3></div>
+            </div>
+            <p class="piece-detail">{{ look.note }}</p>
+          </article>
+        </div>
+      </section>
+    </section>
+
+    <section class="mirror-view" *ngSwitchCase="'mirror'">
+      <div class="mirror-launch">
+        <p class="eyebrow">YOUR WEBCAM, YOUR MIRROR</p>
+        <h2>Try it on<br>in your mirror.</h2>
+        <p>Choose an item below. The mirror opens in a new window, asks for camera access, and tracks your face or body.</p>
+        <p class="mirror-privacy-note">Video stays in your browser; it is never sent or recorded.</p>
+      </div>
+      <div class="mirror-choice-grid">
+        <article class="mirror-choice" *ngFor="let item of wardrobeItems">
+          <img [src]="item.image" [alt]="item.name">
+          <div>
+            <p class="piece-designer">{{ item.designer }}</p>
+            <h3>{{ item.name }}</h3>
+            <p class="piece-detail">{{ item.color }} · {{ item.category }}</p>
+            <button class="button button-dark" type="button" (click)="sendToMirror(item)">Try on mirror →</button>
+          </div>
+        </article>
+      </div>
+    </section>
+  </ng-container>
+
+  <footer class="page-footer">
+    <span>THE ARCHIVE</span><span>Keep what moves you.</span><span>© 2025</span>
+  </footer>
+  <div class="toast-message" *ngIf="toastMessage" role="status" aria-live="polite">
+    {{ toastMessage }}
+  </div>
+  <div class="popup-fallback" *ngIf="popupUrl">
+    <span>Didn't the pop-up open?</span>
+    <a [href]="popupUrl" target="_blank" rel="noopener">Open the mirror</a>
+    <button type="button" aria-label="Close" (click)="dismissPopupFallback()">×</button>
+  </div>
+</main>
