@@ -34,7 +34,7 @@ const runwayPlaceholder = `${A}runway-placeholder.svg`;
 const productPlaceholder = `${A}product-placeholder.svg`;
 
 type MirrorItem = { id: string; name: string; category: string; slot?: string; color: string; image: string; designer?: string; price?: string | number };
-type MirrorState = { source?: string; selectedItems: MirrorItem[]; cameraRequested?: boolean; launch?: boolean; updatedAt?: number; outfitIndex?: number; activeGarmentCategory?: string | null; garmentBrowsingMode?: boolean; currentGarmentIndex?: number; activeCarouselType?: 'boards' | 'outfits' | null; activeCarouselItemId?: string | null; carouselIndex?: number; selectedPieceId?: string | null; selectedBoardId?: string | null; selectedOutfitId?: string | null; informationPanelOpen?: boolean; informationPanelPosition?: 'right' | 'left' | 'top' | 'bottom'; currentInteractionMode?: string; lastVoiceCommand?: string };
+type MirrorState = { source?: string; selectedItems: MirrorItem[]; cameraRequested?: boolean; launch?: boolean; updatedAt?: number; outfitIndex?: number };
 type ArchiveEntity = { id: string; type: string; name: string; image: string; [key: string]: any };
 type ArchiveOutfit = { id: string; name: string; description: string; garmentIds: string[]; coverImage: string; createdAt?: string; updatedAt?: string; legacyKey?: string };
 type BoardEntityType = "garment" | "outfit" | "look";
@@ -274,9 +274,8 @@ function Browse({ go, pieces, openGarment }: { go: (page: Page) => void; pieces:
   );
 }
 
-function GarmentDetail({ item, serverUrl, go, selectGarment, openOnMirror, toggleLike, saveItem, addToBoard, createOutfit, liked, saved, notify }: {
+function GarmentDetail({ item, serverUrl, go, selectGarment, toggleLike, saveItem, addToBoard, createOutfit, liked, saved, notify }: {
   item?: ArchiveEntity; serverUrl: string; go: (page: Page) => void; selectGarment: (item: ArchiveEntity) => void;
-  openOnMirror: (type: 'piece' | 'outfit' | 'board', id: string) => void;
   toggleLike: (id: string) => void; saveItem: (id: string) => void; addToBoard: (id: string) => void; createOutfit: (id: string) => void; liked: boolean; saved: boolean; notify: (message: string) => void;
 }) {
   const [product, setProduct] = useState(item);
@@ -311,7 +310,6 @@ function GarmentDetail({ item, serverUrl, go, selectGarment, openOnMirror, toggl
           <button onClick={() => addToBoard(product.id)}>ADD TO A BOARD</button>
           <button onClick={() => createOutfit(product.id)}>CREATE AN OUTFIT</button>
           <button onClick={() => selectGarment(product)}>VIEW ON MIRROR →</button>
-          <button onClick={() => openOnMirror('piece', product.id)}>OPEN ON MIRROR</button>
         </div>
         {product.productUrl && <a className="primary" href={product.productUrl} target="_blank" rel="noreferrer">VIEW AT RETAILER ↗</a>}
       </div>
@@ -458,17 +456,15 @@ function Collections({ go, notify, designers, looks, openLook }: { go: (page: Pa
   );
 }
 
-function Archive({ go, notify, content, userState, saveBoards, saveOutfit, deleteOutfit, openBoardPicker, startOutfit, openGarment, openArchiveLook, selectMirrorItems, openOnMirror }: {
+function Archive({ go, notify, content, userState, saveBoards, saveOutfit, deleteOutfit, openBoardPicker, startOutfit, openGarment, openArchiveLook, selectMirrorItems }: {
   go: (page: Page) => void; notify: (s: string) => void; content: ArchiveEntity[]; userState: ArchiveUserState;
   saveBoards: (boards: ArchiveBoard[]) => Promise<void>; saveOutfit: (outfit: Partial<ArchiveOutfit> & { name: string; garmentIds: string[] }) => Promise<ArchiveOutfit>;
   deleteOutfit: (id: string) => Promise<void>; openBoardPicker: (type: 'garment' | 'outfit', id: string) => void; startOutfit: (id?: string, outfit?: ArchiveOutfit) => void;
   openGarment: (item: ArchiveEntity) => void; openArchiveLook: (item: ArchiveEntity) => void; selectMirrorItems: (ids: string[]) => void;
-  openOnMirror: (type: 'piece' | 'outfit' | 'board', id: string) => void;
 }) {
   const [tab, setTab] = useState<'PIECES' | 'OUTFITS' | 'BOARDS' | 'LIKES'>('PIECES');
   const [query, setQuery] = useState('');
   const [boardName, setBoardName] = useState('');
-  const [creatingBoard, setCreatingBoard] = useState(false);
   const [activeBoardId, setActiveBoardId] = useState<string | null>(null);
   const [activeOutfit, setActiveOutfit] = useState<ArchiveOutfit | null>(null);
   const [showBoardPicker, setShowBoardPicker] = useState(false);
@@ -477,8 +473,6 @@ function Archive({ go, notify, content, userState, saveBoards, saveOutfit, delet
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [touchDragIndex, setTouchDragIndex] = useState<number | null>(null);
   const [editingBoard, setEditingBoard] = useState(false);
-  const outfitReturnScrollY = useRef(0);
-  const boardReturnScrollY = useRef(0);
   const activeBoard = userState.boards.find(board => board.id === activeBoardId);
   useEffect(() => { if (activeOutfit) setActiveOutfit(userState.outfits.find(outfit => outfit.id === activeOutfit.id) || activeOutfit); }, [userState.outfits]);
   const garments = content.filter(item => item.type === 'garment');
@@ -490,16 +484,10 @@ function Archive({ go, notify, content, userState, saveBoards, saveOutfit, delet
   const createBoard = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const name = boardName.trim();
-    if (!name || creatingBoard) return;
+    if (!name) return;
     const id = window.crypto?.randomUUID?.() || `board-${Date.now()}`;
-    setCreatingBoard(true);
-    try {
-      await saveBoards([...userState.boards, { id, name, description: '', coverImage: '', itemIds: [], items: [] }]);
-      setBoardName('');
-      setTab('BOARDS');
-      notify(`Created “${name}”`);
-    } catch { notify('Could not save this board. Check the backend connection.'); }
-    finally { setCreatingBoard(false); }
+    try { await saveBoards([...userState.boards, { id, name, description: '', coverImage: '', itemIds: [], items: [] }]); setBoardName(''); setActiveBoardId(id); notify(`Created “${name}”`); }
+    catch { notify('Could not save this board. Check the backend connection.'); }
   };
   const saveBoard = async (updated: ArchiveBoard) => {
     try { await saveBoards(userState.boards.map(board => board.id === updated.id ? updated : board)); }
@@ -532,30 +520,26 @@ function Archive({ go, notify, content, userState, saveBoards, saveOutfit, delet
     catch { notify('Could not update this outfit.'); }
   };
   const deleteActiveOutfit = async () => { if (!activeOutfit || !window.confirm(`Delete “${activeOutfit.name}”? The garments will stay in your archive.`)) return; await deleteOutfit(activeOutfit.id); setActiveOutfit(null); notify('Outfit deleted'); };
-  const openOutfitDetail = (outfit: ArchiveOutfit) => { outfitReturnScrollY.current = window.scrollY; setActiveOutfit(outfit); };
-  const closeOutfitDetail = () => { setActiveOutfit(null); requestAnimationFrame(() => requestAnimationFrame(() => window.scrollTo({ top: outfitReturnScrollY.current, behavior: 'auto' }))); };
-  const openBoardDetail = (boardId: string) => { boardReturnScrollY.current = window.scrollY; setActiveBoardId(boardId); };
-  const closeBoardDetail = () => { setActiveBoardId(null); setEditingBoard(false); requestAnimationFrame(() => requestAnimationFrame(() => window.scrollTo({ top: boardReturnScrollY.current, behavior: 'auto' }))); };
   const outfitGarments = activeOutfit?.garmentIds.map(id => garments.find(item => item.id === id)).filter(Boolean) as ArchiveEntity[] || [];
   const searchFilter = (item: ArchiveEntity) => item.name.toLowerCase().includes(query.toLowerCase());
   return <PageShell go={go}><section className="content-page archive curated-archive">
     <div className="title-row"><h1>MY ARCHIVE</h1><span>{pieces.length} pieces · {userState.outfits.length} outfits · {userState.boards.length} boards</span></div>
     <label className="search"><span>⌕</span><input value={query} onChange={event => setQuery(event.target.value)} placeholder="Search your archive" /></label>
     {activeOutfit ? <section className="archive-detail-panel">
-      <div className="archive-detail-nav"><button className="archive-back" onClick={closeOutfitDetail}>← BACK</button><button className="archive-back" onClick={closeOutfitDetail}>CLOSE OUTFIT ×</button></div>
+      <button className="archive-back" onClick={() => setActiveOutfit(null)}>← MY OUTFITS</button>
       <div className="section-row"><h2>{activeOutfit.name}</h2><span>{outfitGarments.length} garments</span></div>
       <div className="group-grid">{outfitGarments.map(item => <button className="group-card" key={item.id} onClick={() => openGarment(item)}><ArchiveImage src={item.image} alt={item.name} product /><strong>{item.name}</strong><span>{item.designer}</span></button>)}</div>
-      <form className="curation-edit-form" onSubmit={saveOutfitEdits}><label>NAME<input name="name" defaultValue={activeOutfit.name} maxLength={100} required /></label><label>DESCRIPTION<textarea name="description" defaultValue={activeOutfit.description} maxLength={1000} /></label><label>COVER IMAGE URL<input name="coverImage" defaultValue={activeOutfit.coverImage} /></label><div className="text-actions"><button type="submit">SAVE CHANGES</button><button type="button" onClick={() => startOutfit(undefined, activeOutfit)}>EDIT GARMENTS</button><button type="button" onClick={() => openBoardPicker('outfit', activeOutfit.id)}>ADD TO BOARDS</button><button type="button" onClick={() => openOnMirror('outfit', activeOutfit.id)}>OPEN ON MIRROR</button><button type="button" onClick={() => void deleteActiveOutfit()}>DELETE OUTFIT</button></div></form>
+      <form className="curation-edit-form" onSubmit={saveOutfitEdits}><label>NAME<input name="name" defaultValue={activeOutfit.name} maxLength={100} required /></label><label>DESCRIPTION<textarea name="description" defaultValue={activeOutfit.description} maxLength={1000} /></label><label>COVER IMAGE URL<input name="coverImage" defaultValue={activeOutfit.coverImage} /></label><div className="text-actions"><button type="submit">SAVE CHANGES</button><button type="button" onClick={() => startOutfit(undefined, activeOutfit)}>EDIT GARMENTS</button><button type="button" onClick={() => openBoardPicker('outfit', activeOutfit.id)}>ADD TO BOARDS</button><button type="button" onClick={() => selectMirrorItems(activeOutfit.garmentIds)}>SEND TO MIRROR</button><button type="button" onClick={() => void deleteActiveOutfit()}>DELETE OUTFIT</button></div></form>
     </section> : activeBoard ? <section className="archive-board-detail">
-      <div className="archive-detail-nav"><button className="archive-back" onClick={closeBoardDetail}>← BACK</button><button className="archive-back" onClick={closeBoardDetail}>CLOSE BOARD ×</button></div>
-      {editingBoard ? <form className="curation-edit-form" onSubmit={event => { event.preventDefault(); if (!activeBoard) return; const form = new FormData(event.currentTarget); void saveBoard({ ...activeBoard, name: String(form.get('name') || activeBoard.name), description: String(form.get('description') || ''), coverImage: String(form.get('coverImage') || activeBoard.coverImage || '') }); setEditingBoard(false); }}><label>BOARD NAME<input name="name" defaultValue={activeBoard.name} maxLength={60} required /></label><label>DESCRIPTION<textarea name="description" defaultValue={activeBoard.description} maxLength={500} /></label><label>COVER IMAGE URL<input name="coverImage" defaultValue={activeBoard.coverImage || ''} /></label><button type="submit">SAVE BOARD</button></form> : <><div className="section-row board-detail-heading"><div><h2>{activeBoard.name}</h2><span>{boardItems.length} items</span><p>{activeBoard.description}</p></div><div><button onClick={() => setEditingBoard(true)}>EDIT BOARD</button><button onClick={removeBoard}>DELETE BOARD</button><button onClick={() => openOnMirror('board', activeBoard.id)}>OPEN ON MIRROR</button><button onClick={() => { setBoardSearch(''); setSelectedIds([]); setShowBoardPicker(true); }}>+ ADD ITEMS</button></div></div>
-      <div className="group-grid board-editorial-grid">{boardItems.map((item, index) => { const entity = boardEntity(item); if (!entity) return null; return <article className="group-card board-item-card" key={`${item.entityType}:${item.entityId}`} draggable onTouchStart={() => setTouchDragIndex(index)} onTouchEnd={() => { if (touchDragIndex !== null) reorder(touchDragIndex, index); setTouchDragIndex(null); }} onDragStart={event => event.dataTransfer.setData('text/plain', String(index))} onDragOver={event => event.preventDefault()} onDrop={event => { event.preventDefault(); reorder(Number(event.dataTransfer.getData('text/plain')), index); }}><button className="board-item-open" onClick={() => item.entityType === 'outfit' ? openOutfitDetail(entity as ArchiveOutfit) : item.entityType === 'garment' ? openGarment(entity as ArchiveEntity) : openArchiveLook(entity as ArchiveEntity)}><ArchiveImage src={item.entityType === 'outfit' ? (entity as ArchiveOutfit).coverImage : (entity as ArchiveEntity).image} alt={entity.name} product={item.entityType === 'garment'} /><strong>{entity.name}</strong><span>{item.entityType.toUpperCase()} · {item.entityType === 'outfit' ? `${(entity as ArchiveOutfit).garmentIds.length} garments` : (entity as ArchiveEntity).designer || 'THE ARCHIVE'}</span></button><button className="remove-board-item" onClick={() => removeBoardItem(item)}>REMOVE FROM BOARD</button></article>; })}</div>
+      <button className="archive-back" onClick={() => { setActiveBoardId(null); setEditingBoard(false); }}>← MY BOARDS</button>
+      {editingBoard ? <form className="curation-edit-form" onSubmit={event => { event.preventDefault(); if (!activeBoard) return; const form = new FormData(event.currentTarget); void saveBoard({ ...activeBoard, name: String(form.get('name') || activeBoard.name), description: String(form.get('description') || ''), coverImage: String(form.get('coverImage') || activeBoard.coverImage || '') }); setEditingBoard(false); }}><label>BOARD NAME<input name="name" defaultValue={activeBoard.name} maxLength={60} required /></label><label>DESCRIPTION<textarea name="description" defaultValue={activeBoard.description} maxLength={500} /></label><label>COVER IMAGE URL<input name="coverImage" defaultValue={activeBoard.coverImage || ''} /></label><button type="submit">SAVE BOARD</button></form> : <><div className="section-row board-detail-heading"><div><h2>{activeBoard.name}</h2><span>{boardItems.length} items</span><p>{activeBoard.description}</p></div><div><button onClick={() => setEditingBoard(true)}>EDIT BOARD</button><button onClick={removeBoard}>DELETE BOARD</button><button onClick={() => { setBoardSearch(''); setSelectedIds([]); setShowBoardPicker(true); }}>+ ADD ITEMS</button></div></div>
+      <div className="group-grid board-editorial-grid">{boardItems.map((item, index) => { const entity = boardEntity(item); if (!entity) return null; return <article className="group-card board-item-card" key={`${item.entityType}:${item.entityId}`} draggable onTouchStart={() => setTouchDragIndex(index)} onTouchEnd={() => { if (touchDragIndex !== null) reorder(touchDragIndex, index); setTouchDragIndex(null); }} onDragStart={event => event.dataTransfer.setData('text/plain', String(index))} onDragOver={event => event.preventDefault()} onDrop={event => { event.preventDefault(); reorder(Number(event.dataTransfer.getData('text/plain')), index); }}><button className="board-item-open" onClick={() => item.entityType === 'outfit' ? setActiveOutfit(entity as ArchiveOutfit) : item.entityType === 'garment' ? openGarment(entity as ArchiveEntity) : openArchiveLook(entity as ArchiveEntity)}><ArchiveImage src={item.entityType === 'outfit' ? (entity as ArchiveOutfit).coverImage : (entity as ArchiveEntity).image} alt={entity.name} product={item.entityType === 'garment'} /><strong>{entity.name}</strong><span>{item.entityType.toUpperCase()} · {item.entityType === 'outfit' ? `${(entity as ArchiveOutfit).garmentIds.length} garments` : (entity as ArchiveEntity).designer || 'THE ARCHIVE'}</span></button><button className="remove-board-item" onClick={() => removeBoardItem(item)}>REMOVE FROM BOARD</button></article>; })}</div>
       {boardItems.length === 0 && <p className="empty-state">Your board is ready. Add garments or outfits to start curating.</p>}</>}
     </section> : <>
       <div className="tabs archive-tabs">{(['PIECES','OUTFITS','BOARDS','LIKES'] as const).map(item => <button className={tab === item ? 'active' : ''} onClick={() => setTab(item)} key={item}>MY {item}</button>)}</div>
       {tab === 'PIECES' && <><div className="section-row"><h2>MY PIECES</h2><span>{pieces.length} pieces</span></div><div className="group-grid">{pieces.filter(searchFilter).map(item => <button className="group-card" key={item.id} onClick={() => openGarment(item)}><ArchiveImage src={item.image} alt={item.name} product /><strong>{item.name}</strong><span>{item.designer || item.brand} · {item.category}</span></button>)}</div>{!pieces.length && <p className="empty-state">Save garments to start your personal archive.</p>}</>}
-      {tab === 'OUTFITS' && <><div className="section-row"><h2>MY OUTFITS</h2><button onClick={() => startOutfit()}>+ CREATE OUTFIT</button></div><div className="group-grid">{userState.outfits.filter(item => item.name.toLowerCase().includes(query.toLowerCase())).map(outfit => <button className="group-card" key={outfit.id} onClick={() => openOutfitDetail(outfit)}><ArchiveImage src={outfit.coverImage || garments.find(item => item.id === outfit.garmentIds[0])?.image || ''} alt={outfit.name} /><strong>{outfit.name}</strong><span>{outfit.garmentIds.length} garments · {outfit.createdAt ? new Date(outfit.createdAt).toLocaleDateString() : 'Saved outfit'}</span></button>)}</div>{!userState.outfits.length && <p className="empty-state">Create an outfit from your garments. It will stay separate from your boards.</p>}</>}
-      {tab === 'BOARDS' && <><div className="section-row"><h2>MY BOARDS</h2><span>{userState.boards.length} boards</span></div><form className="board-create-form" onSubmit={createBoard}><input value={boardName} onChange={event => setBoardName(event.target.value)} maxLength={60} placeholder="Name your new board" aria-label="New board name" required /><button type="submit" disabled={!boardName.trim() || creatingBoard}>{creatingBoard ? 'SAVING…' : 'CREATE BOARD'}</button></form><div className="archive-board-grid">{userState.boards.map(board => <button className="archive-board-card" type="button" onClick={() => openBoardDetail(board.id)} key={board.id}><div className="archive-board-cover">{board.coverImage ? <ArchiveImage src={board.coverImage} alt={board.name} /> : items(board).slice(0, 4).map(entry => { const entity = boardEntity(entry); return entity ? <ArchiveImage key={`${entry.entityType}:${entry.entityId}`} src={entry.entityType === 'outfit' ? (entity as ArchiveOutfit).coverImage : (entity as ArchiveEntity).image} alt="" product={entry.entityType === 'garment'} /> : null; })}{!items(board).length && <span className="archive-board-empty-cover">YOUR BOARD</span>}</div><strong>{board.name}</strong><span>{items(board).length} items · {items(board).slice(0, 3).map(item => item.entityType).join(' / ') || 'EMPTY BOARD'}</span></button>)}</div>{!userState.boards.length && <p className="empty-state">Create a board to organize garments and outfits.</p>}</>}
+      {tab === 'OUTFITS' && <><div className="section-row"><h2>MY OUTFITS</h2><button onClick={() => startOutfit()}>+ CREATE OUTFIT</button></div><div className="group-grid">{userState.outfits.filter(item => item.name.toLowerCase().includes(query.toLowerCase())).map(outfit => <button className="group-card" key={outfit.id} onClick={() => setActiveOutfit(outfit)}><ArchiveImage src={outfit.coverImage || garments.find(item => item.id === outfit.garmentIds[0])?.image || ''} alt={outfit.name} /><strong>{outfit.name}</strong><span>{outfit.garmentIds.length} garments · {outfit.createdAt ? new Date(outfit.createdAt).toLocaleDateString() : 'Saved outfit'}</span></button>)}</div>{!userState.outfits.length && <p className="empty-state">Create an outfit from your garments. It will stay separate from your boards.</p>}</>}
+      {tab === 'BOARDS' && <><div className="section-row"><h2>MY BOARDS</h2><span>{userState.boards.length} boards</span></div><form className="board-create-form" onSubmit={createBoard}><input value={boardName} onChange={event => setBoardName(event.target.value)} maxLength={60} placeholder="Name your new board" aria-label="New board name" /><button type="submit" disabled={!boardName.trim()}>CREATE BOARD</button></form><div className="archive-board-grid">{userState.boards.map(board => <button className="archive-board-card" type="button" onClick={() => setActiveBoardId(board.id)} key={board.id}><div className="archive-board-cover">{board.coverImage ? <ArchiveImage src={board.coverImage} alt={board.name} /> : items(board).slice(0, 4).map(entry => { const entity = boardEntity(entry); return entity ? <ArchiveImage key={`${entry.entityType}:${entry.entityId}`} src={entry.entityType === 'outfit' ? (entity as ArchiveOutfit).coverImage : (entity as ArchiveEntity).image} alt="" product={entry.entityType === 'garment'} /> : null; })}{!items(board).length && <span className="archive-board-empty-cover">YOUR BOARD</span>}</div><strong>{board.name}</strong><span>{items(board).length} items · {items(board).slice(0, 3).map(item => item.entityType).join(' / ') || 'EMPTY BOARD'}</span></button>)}</div>{!userState.boards.length && <p className="empty-state">Create a board to organize garments and outfits.</p>}</>}
       {tab === 'LIKES' && <><div className="section-row"><h2>MY LIKES</h2><span>{likes.length} pieces</span></div><div className="group-grid">{likes.filter(searchFilter).map(item => <button className="group-card" key={item.id} onClick={() => item.type === 'garment' ? openGarment(item) : openArchiveLook(item)}><ArchiveImage src={item.image} alt={item.name} product={item.type === 'garment'} /><strong>{item.name}</strong><span>{item.type.toUpperCase()} · {item.designer || 'THE ARCHIVE'}</span></button>)}</div></>}
     </>}
     {showBoardPicker && activeBoard && <div className="board-picker-overlay"><section className="board-picker" role="dialog" aria-modal="true" aria-label={`Add items to ${activeBoard.name}`}><div className="board-picker-header"><div><span>ADD ITEMS TO</span><strong>{activeBoard.name}</strong></div><button onClick={() => setShowBoardPicker(false)} aria-label="Close picker">×</button></div><div className="tabs"><button className={pickerType === 'garment' ? 'active' : ''} onClick={() => { setPickerType('garment'); setSelectedIds([]); }}>GARMENTS</button><button className={pickerType === 'outfit' ? 'active' : ''} onClick={() => { setPickerType('outfit'); setSelectedIds([]); }}>OUTFITS</button></div><label className="search"><span>⌕</span><input value={boardSearch} onChange={event => setBoardSearch(event.target.value)} placeholder={`Search ${pickerType}s`} /></label><div className="board-picker-grid">{(pickerType === 'garment' ? filteredGarments : filteredOutfits).map(entity => { const id = entity.id; const selected = selectedIds.includes(id); const already = boardItems.some(item => item.entityType === pickerType && item.entityId === id); const image = pickerType === 'outfit' ? (entity as ArchiveOutfit).coverImage : (entity as ArchiveEntity).image; return <button className={`board-picker-item ${selected ? 'selected' : ''}`} key={id} disabled={already} onClick={() => setSelectedIds(old => selected ? old.filter(entry => entry !== id) : [...old, id])}><ArchiveImage src={image} alt={entity.name} product={pickerType === 'garment'} /><strong>{entity.name}</strong><span>{already ? 'ALREADY ADDED' : selected ? 'SELECTED' : pickerType.toUpperCase()}</span></button>; })}</div><button className="primary" disabled={!selectedIds.length} onClick={() => void addSelected()}>ADD {selectedIds.length || ''} ITEMS</button></section></div>}
@@ -651,19 +635,17 @@ function Look({ go, notify, look, garments, selectLook, saveItem, toggleLike, li
   );
 }
 
-function Mirror({ go, notify, mirrorState, publishMirrorState, sendMirrorCommand, connected, serverUrl, setServerUrl, looks, garments, archiveBoards, archiveOutfits, selectLook, saveCurrentLook }: {
+function Mirror({ go, notify, mirrorState, publishMirrorState, sendMirrorCommand, connected, serverUrl, setServerUrl, looks, garments, selectLook, saveCurrentLook }: {
   go: (page: Page) => void;
   notify: (s: string) => void;
   mirrorState: MirrorState;
   publishMirrorState: (state: MirrorState) => void;
-  sendMirrorCommand: (text: string, wakeWordConfirmed?: boolean) => void;
+  sendMirrorCommand: (text: string) => void;
   connected: boolean;
   serverUrl: string;
   setServerUrl: (url: string) => void;
   looks: ArchiveEntity[];
   garments: ArchiveEntity[];
-  archiveBoards: ArchiveBoard[];
-  archiveOutfits: ArchiveOutfit[];
   selectLook: (look: ArchiveEntity) => void;
   saveCurrentLook: (itemIds: string[]) => Promise<void>;
 }) {
@@ -680,6 +662,7 @@ function Mirror({ go, notify, mirrorState, publishMirrorState, sendMirrorCommand
   const recognitionRef = useRef<any>(null);
   const commandInputRef = useRef<HTMLInputElement>(null);
   const listeningRef = useRef(false);
+  const wakeWordExpiresAt = useRef(0);
   const selectedOutfit = outfits[outfit] || outfits[0];
   const syncedItems = mirrorState.selectedItems || [];
   useEffect(() => {
@@ -688,25 +671,12 @@ function Mirror({ go, notify, mirrorState, publishMirrorState, sendMirrorCommand
   }, [mirrorState.updatedAt]);
   useEffect(() => () => {
     listeningRef.current = false;
+    wakeWordExpiresAt.current = 0;
     recognitionRef.current?.stop();
   }, []);
   const asMobileItem = (index: number): MirrorItem => { const piece = allPieces[index]; return { id: piece.id, name: piece.name, category: String(piece.category || "clothing").toLowerCase(), slot: piece.slot, color: piece.color || "", image: piece.image, designer: piece.designer || "", price: piece.price }; };
   const publishSelectedItems = (items: MirrorItem[], nextOutfit = outfit, launch = true) => {
-    publishMirrorState({ ...mirrorState, source: "mobile", selectedItems: items, cameraRequested: launch, launch, outfitIndex: nextOutfit, selectedBoardId: null, selectedOutfitId: null, currentInteractionMode: "normal", garmentBrowsingMode: false, activeGarmentCategory: null, activeCarouselType: null, updatedAt: Date.now() });
-  };
-  const setInformationPosition = (position: NonNullable<MirrorState['informationPanelPosition']>) => {
-    publishMirrorState({ ...mirrorState, source: "mobile", informationPanelPosition: position, updatedAt: Date.now() });
-    notify(`Information panel moved to ${position}`);
-  };
-  const setInformationPanelOpen = (open: boolean) => publishMirrorState({ ...mirrorState, source: 'mobile', informationPanelOpen: open, updatedAt: Date.now() });
-  const sendBoardToMirror = (board: ArchiveBoard) => {
-    publishMirrorState({ ...mirrorState, source: 'mobile', selectedBoardId: board.id, selectedOutfitId: null, informationPanelOpen: true, activeCarouselType: null, currentInteractionMode: 'normal', garmentBrowsingMode: false, activeGarmentCategory: null, currentGarmentIndex: -1, cameraRequested: mirrorState.cameraRequested, launch: false });
-    notify(`${board.name} opened on the mirror`);
-  };
-  const sendOutfitToMirror = (outfit: ArchiveOutfit) => {
-    const items = outfit.garmentIds.map(id => allPieces.find(item => item.id === id)).filter(Boolean).map(piece => ({ id: piece!.id, name: piece!.name, category: String(piece!.category || 'clothing'), slot: piece!.slot, color: piece!.color || '', image: piece!.image || '', designer: piece!.designer || '', price: piece!.price }));
-    publishMirrorState({ ...mirrorState, source: 'mobile', selectedItems: items, selectedBoardId: null, selectedOutfitId: outfit.id, informationPanelOpen: true, activeCarouselType: null, currentInteractionMode: 'normal', garmentBrowsingMode: false, activeGarmentCategory: null, currentGarmentIndex: -1, cameraRequested: true, launch: true });
-    notify(`${outfit.name} sent to the mirror`);
+    publishMirrorState({ ...mirrorState, source: "mobile", selectedItems: items, cameraRequested: launch, launch, outfitIndex: nextOutfit });
   };
   const togglePiece = (index: number) => {
     const item = asMobileItem(index);
@@ -726,7 +696,12 @@ function Mirror({ go, notify, mirrorState, publishMirrorState, sendMirrorCommand
     const match = normalized.match(/\b(?:hey )?(?:mirror|mira|miroir|mirroir|miror)\b(?: (.*))?/);
     if (match) {
       const command = (match[1] || "").trim();
+      if (command) wakeWordExpiresAt.current = 0;
       return command;
+    }
+    if (Date.now() <= wakeWordExpiresAt.current) {
+      wakeWordExpiresAt.current = 0;
+      return text.trim();
     }
     return null;
   };
@@ -741,7 +716,7 @@ function Mirror({ go, notify, mirrorState, publishMirrorState, sendMirrorCommand
     const Speech = (window as Window & { SpeechRecognition?: new () => any; webkitSpeechRecognition?: new () => any }).SpeechRecognition
       ?? (window as Window & { webkitSpeechRecognition?: new () => any }).webkitSpeechRecognition;
     if (!Speech) { setVoiceMessage("Voice recognition is not supported in this browser."); return; }
-    if (listening) { listeningRef.current = false; recognitionRef.current?.stop(); setListening(false); setVoiceMessage("Voice control stopped."); return; }
+    if (listening) { listeningRef.current = false; recognitionRef.current?.stop(); setListening(false); wakeWordExpiresAt.current = 0; setVoiceMessage("Voice control stopped."); return; }
     const recognition = new Speech();
     recognition.lang = "en-US";
     recognition.continuous = true;
@@ -755,8 +730,9 @@ function Mirror({ go, notify, mirrorState, publishMirrorState, sendMirrorCommand
         setLastVoiceTranscript(text);
         const command = getCommandAfterWakeWord(text);
         if (command === null) { setVoiceMessage(`Heard “${text}”. Start with “mirror”, for example “mirror add the frames”.`); continue; }
-        if (!command) { setVoiceMessage("Wake word heard. Start each command with “mirror”."); continue; }
-        sendMirrorCommand(command, true);
+        if (!command) { wakeWordExpiresAt.current = Date.now() + 5000; setVoiceMessage("Wake word heard. Say your command now."); continue; }
+        wakeWordExpiresAt.current = 0;
+        sendMirrorCommand(command);
         setVoiceMessage(`Sent to desktop: “${command}”`);
       }
     };
@@ -802,7 +778,7 @@ function Mirror({ go, notify, mirrorState, publishMirrorState, sendMirrorCommand
     const command = getCommandAfterWakeWord(text);
     if (command === null) { setVoiceMessage("Start each command with “mirror”, for example “mirror add the frames”."); return; }
     if (!command) { setVoiceMessage("Add a command after the wake word “mirror”."); return; }
-    sendMirrorCommand(command, true);
+    sendMirrorCommand(command);
     setVoiceMessage(`Command sent to mirror: “${command}”`);
     setCommandText("");
   };
@@ -829,19 +805,6 @@ function Mirror({ go, notify, mirrorState, publishMirrorState, sendMirrorCommand
           <button onClick={() => setServerUrl(serverAddress.trim().replace(/\/$/, ""))}>CONNECT TO SERVER</button>
         </div>
         <p className="empty-state">Desktop camera: {mirrorState.cameraRequested ? "requested / active" : "off"}</p>
-        {mirrorState.activeCarouselType && <p className="empty-state">Mirror browsing: {mirrorState.activeCarouselType} · item {Math.max((mirrorState.carouselIndex || 0) + 1, 1)}</p>}
-        {mirrorState.garmentBrowsingMode && <p className="empty-state">Mirror browsing: {mirrorState.activeGarmentCategory || 'garments'}</p>}
-        <div className="mirror-section-title"><h2>INFORMATION PANEL</h2><span>{mirrorState.informationPanelPosition || "right"}</span></div>
-        <div className="mirror-actions"><button disabled={!connected} onClick={() => setInformationPanelOpen(mirrorState.informationPanelOpen === false)}> {mirrorState.informationPanelOpen === false ? "OPEN INFORMATION" : "CLOSE INFORMATION"}</button></div>
-        <div className="mirror-actions" aria-label="Information panel position">
-          {(["right", "left", "top", "bottom"] as const).map(position => <button key={position} className={mirrorState.informationPanelPosition === position ? "primary" : ""} disabled={!connected} onClick={() => setInformationPosition(position)}>{position.toUpperCase()}</button>)}
-        </div>
-        {mirrorState.selectedBoardId && <p className="empty-state">Active board: {archiveBoards.find(board => board.id === mirrorState.selectedBoardId)?.name || 'Selected board'}</p>}
-        {mirrorState.selectedOutfitId && <p className="empty-state">Active outfit: {archiveOutfits.find(item => item.id === mirrorState.selectedOutfitId)?.name || 'Selected outfit'}</p>}
-        <div className="mirror-section-title"><h2>YOUR BOARDS</h2><span>{archiveBoards.length}</span></div>
-        <div className="outfit-switcher">{archiveBoards.map(board => <button key={board.id} onClick={() => sendBoardToMirror(board)}><ArchiveImage src={board.coverImage || ''} alt={board.name} /><span>{board.name}</span></button>)}</div>
-        <div className="mirror-section-title"><h2>YOUR SAVED OUTFITS</h2><span>{archiveOutfits.length}</span></div>
-        <div className="outfit-switcher">{archiveOutfits.map(item => <button key={item.id} onClick={() => sendOutfitToMirror(item)}><ArchiveImage src={item.coverImage || allPieces.find(piece => item.garmentIds.includes(piece.id))?.image || ''} alt={item.name} /><span>{item.name}</span></button>)}</div>
         <p className="empty-state">Use the computer’s LAN IP and backend port (usually 8080), for example http://192.168.1.20:8080.</p>
         <div className="mirror-actions">
           <button className="primary" disabled={!connected || !syncedItems.length} onClick={() => { publishSelectedItems(syncedItems, outfit, true); notify("Mirror launched on desktop"); }}>LAUNCH DESKTOP MIRROR</button>
@@ -1135,15 +1098,12 @@ function Wardrobe({ go, notify, items, userState, toggleWardrobe, openGarment }:
 export default function App() {
   const [page, setPage] = useState<Page>("home");
   const [history, setHistory] = useState<Page[]>([]);
-  const [archiveMountKey, setArchiveMountKey] = useState(0);
-  const archiveScrollPosition = useRef(0);
   const [toast, setToast] = useState("");
   const [query, setQuery] = useState("");
   const [serverUrl, setServerUrlValue] = useState(() => localStorage.getItem("archive-mirror-server") || import.meta.env.VITE_BACKEND_URL || `http://${window.location.hostname}:8080`);
   const fallbackServerUrl = import.meta.env.VITE_BACKEND_URL || `http://${window.location.hostname}:8080`;
   const [userId] = useState(() => localStorage.getItem("the-archive-user-id") || "default");
   const [socket, setSocket] = useState<any>(null);
-  const pendingMirrorOpen = useRef(new Map<string, number>());
   const [connected, setConnected] = useState(false);
   const [mirrorState, setMirrorState] = useState<MirrorState>({ selectedItems: [] });
   const [selectedGarment, setSelectedGarment] = useState<ArchiveEntity>();
@@ -1197,51 +1157,18 @@ export default function App() {
       if (!active || !window.io) return;
       connection = window.io(serverUrl, { path: "/socket.io", reconnection: true });
       setSocket(connection);
-      connection.on("connect", () => {
-        setConnected(true);
-        connection.emit("client:event", { event: "mirror:join", data: { role: "mobile", userId } });
-        fetch(`${serverUrl}/api/archive/state/${encodeURIComponent(userId)}`).then(response => response.ok ? response.json() : null)
-          .then(state => { if (active && state) setArchiveState({ ...emptyUserState, ...state }); })
-          .catch(() => undefined);
-      });
-      connection.on("disconnect", () => {
-        setConnected(false);
-        pendingMirrorOpen.current.forEach(timer => window.clearTimeout(timer));
-        if (pendingMirrorOpen.current.size) notify("Mirror connection lost before it confirmed the request.");
-        pendingMirrorOpen.current.clear();
-      });
+      connection.on("connect", () => { setConnected(true); connection.emit("client:event", { event: "mirror:join", data: {} }); });
+      connection.on("disconnect", () => setConnected(false));
       connection.on("connect_error", () => setConnected(false));
       connection.on("mirror:state", (state: MirrorState) => setMirrorState(state));
-      connection.on("archive:state", (state: ArchiveUserState) => {
-        setArchiveState(current => ({ ...emptyUserState, ...state, outfits: state.outfits || current.outfits }));
-        fetch(`${serverUrl}/api/archive/content`).then(response => response.ok ? response.json() : null)
-          .then(response => { if (active && Array.isArray(response?.entries)) setContent(response.entries.map((entry: ArchiveEntity) => ({ ...entry, image: entry.image?.startsWith("/") ? `${serverUrl}${entry.image}` : entry.image }))); })
-          .catch(() => undefined);
-      });
-      connection.on("mirror:command:ack", (ack: any) => {
-        if (!ack?.requestId || !pendingMirrorOpen.current.has(ack.requestId)) return;
-        window.clearTimeout(pendingMirrorOpen.current.get(ack.requestId));
-        pendingMirrorOpen.current.delete(ack.requestId);
-        notify(ack.received ? "Opened on Mirror" : ack.error === "mirror-unavailable" ? "Smart Mirror is unavailable." : ack.error === "entity-not-found" ? "This item is no longer available." : "Smart Mirror did not confirm the request.");
-      });
+      connection.on("archive:state", (state: ArchiveUserState) => setArchiveState(current => ({ ...emptyUserState, ...state, outfits: state.outfits || current.outfits })));
     };
     clientScript.onerror = () => setConnected(false);
     document.head.appendChild(clientScript);
-    return () => { active = false; pendingMirrorOpen.current.forEach(timer => window.clearTimeout(timer)); pendingMirrorOpen.current.clear(); connection?.disconnect(); clientScript.remove(); setSocket(null); setConnected(false); };
-  }, [serverUrl, userId]);
-  const publishMirrorState = (state: MirrorState) => socket?.emit("client:event", { event: "mirror:state:update", data: { ...state, updatedAt: Date.now() } });
-  const sendMirrorCommand = (text: string, wakeWordConfirmed = false) => socket?.emit("client:event", { event: "mirror:command", data: { text, wakeWordConfirmed } });
-  const openOnMirror = (entityType: 'piece' | 'outfit' | 'board', entityId: string) => {
-    if (!socket?.connected) { notify('Mirror is offline. Reconnect and try again.'); return; }
-    const requestId = globalThis.crypto?.randomUUID?.() || `open-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-    const timer = window.setTimeout(() => {
-      if (!pendingMirrorOpen.current.delete(requestId)) return;
-      notify('Smart Mirror did not confirm the request.');
-    }, 14000);
-    pendingMirrorOpen.current.set(requestId, timer);
-    socket.emit('client:event', { event: 'mirror:command', data: { action: 'open-entity', entityType, entityId, requestId, userId } });
-    notify('Sending to Smart Mirror…');
-  };
+    return () => { active = false; connection?.disconnect(); clientScript.remove(); setSocket(null); setConnected(false); };
+  }, [serverUrl]);
+  const publishMirrorState = (state: MirrorState) => socket?.emit("client:event", { event: "mirror:state:update", data: state });
+  const sendMirrorCommand = (text: string) => socket?.emit("client:event", { event: "mirror:command", data: { text } });
   const updateArchiveState = async (next: ArchiveUserState) => {
     const previous = archiveState;
     setArchiveState(next);
@@ -1250,7 +1177,7 @@ export default function App() {
       if (!response.ok) throw new Error("Could not update the shared archive.");
       const saved = await response.json();
       setArchiveState({ ...emptyUserState, ...saved, outfits: saved.outfits || archiveState.outfits });
-      socket?.emit("client:event", { event: "archive:state:update", data: { userId } });
+      socket?.emit("client:event", { event: "archive:state:update", data: { userId, state: saved } });
     } catch (error) {
       setArchiveState(current => current === next ? previous : current);
       throw error;
@@ -1269,9 +1196,8 @@ export default function App() {
   const selectLook = (look: ArchiveEntity) => {
     const selected = (look.itemIds || []).map((id: string) => content.find(item => item.id === id)).filter(Boolean).map((item: ArchiveEntity) => ({ id: item.id, name: item.name, category: String(item.category || "clothing").toLowerCase(), slot: item.slot, color: item.color || "", image: item.image, designer: item.designer || "", price: item.price }));
     const outfitIndex = content.filter(item => item.type === "look").findIndex(item => item.id === look.id);
-    const next = { ...mirrorState, source: "mobile", selectedItems: selected, cameraRequested: true, launch: true, outfitIndex, selectedBoardId: null, selectedOutfitId: null, currentInteractionMode: "normal", garmentBrowsingMode: false, activeGarmentCategory: null, activeCarouselType: null, currentGarmentIndex: -1 };
-    publishMirrorState(next);
-    setMirrorState({ ...next, updatedAt: Date.now() });
+    publishMirrorState({ ...mirrorState, source: "mobile", selectedItems: selected, cameraRequested: true, launch: true, outfitIndex });
+    setMirrorState({ ...mirrorState, source: "mobile", selectedItems: selected, updatedAt: Date.now(), outfitIndex });
   };
   const saveCurrentLook = async (ids: string[]) => {
     if (!ids.length) return;
@@ -1279,7 +1205,6 @@ export default function App() {
     if (!response.ok) throw new Error("Could not save this outfit.");
     const saved = await response.json();
     setArchiveState({ ...emptyUserState, ...saved });
-    socket?.emit("client:event", { event: "archive:state:update", data: { userId } });
   };
   const saveOutfit = async (value: Partial<ArchiveOutfit> & { name: string; garmentIds: string[] }): Promise<ArchiveOutfit> => {
     const editing = Boolean(value.id);
@@ -1288,19 +1213,17 @@ export default function App() {
     if (!response.ok) throw new Error('Could not save this outfit.');
     const outfit: ArchiveOutfit = await response.json();
     setArchiveState(state => ({ ...state, outfits: editing ? state.outfits.map(item => item.id === outfit.id ? outfit : item) : [outfit, ...state.outfits] }));
-    socket?.emit('client:event', { event: 'archive:state:update', data: { userId } });
     return outfit;
   };
   const deleteOutfit = async (id: string) => {
     const response = await fetch(`${serverUrl}/api/archive/state/${encodeURIComponent(userId)}/outfits/${encodeURIComponent(id)}`, { method: 'DELETE' });
     if (!response.ok) throw new Error('Could not delete this outfit.');
     setArchiveState(state => ({ ...state, outfits: state.outfits.filter(item => item.id !== id), boards: state.boards.map(board => ({ ...board, items: (board.items || []).filter(item => !(item.entityType === 'outfit' && item.entityId === id)), itemIds: (board.itemIds || []).filter(itemId => itemId !== id) })) }));
-    socket?.emit('client:event', { event: 'archive:state:update', data: { userId } });
   };
   const saveBoards = async (boards: ArchiveBoard[]) => updateArchiveState({ ...archiveState, boards });
   const selectMirrorItems = (ids: string[]) => {
     const selected = ids.map(id => content.find(item => item.id === id)).filter(Boolean).map((item: any) => ({ id: item.id, name: item.name, category: String(item.category || 'clothing').toLowerCase(), slot: item.slot, color: item.color || '', image: item.image, designer: item.designer || '', price: item.price }));
-    const next = { ...mirrorState, source: 'mobile', selectedItems: selected, cameraRequested: true, launch: true, selectedBoardId: null, selectedOutfitId: null, currentInteractionMode: 'normal', garmentBrowsingMode: false, activeGarmentCategory: null, activeCarouselType: null, currentGarmentIndex: -1, updatedAt: Date.now() };
+    const next = { ...mirrorState, source: 'mobile', selectedItems: selected, cameraRequested: true, launch: true, updatedAt: Date.now() };
     publishMirrorState(next); setMirrorState(next); go('mirror');
   };
   const selectGarment = (item: ArchiveEntity) => {
@@ -1315,8 +1238,6 @@ export default function App() {
   const openLook = (look: ArchiveEntity) => { setSelectedLook(look); go("look"); };
   const go = (next: Page) => {
     if (next === page) return;
-    if (page === 'archive') archiveScrollPosition.current = window.scrollY;
-    if (next === 'archive') setArchiveMountKey(key => key + 1);
     setHistory((items) => [...items, page]);
     setPage(next);
     window.scrollTo({ top: 0, behavior: "smooth" });
@@ -1326,7 +1247,7 @@ export default function App() {
       const previous = items.at(-1);
       if (!previous) return items;
       setPage(previous);
-      requestAnimationFrame(() => window.scrollTo({ top: previous === 'archive' ? archiveScrollPosition.current : 0, behavior: previous === 'archive' ? 'auto' : 'smooth' }));
+      window.scrollTo({ top: 0, behavior: "smooth" });
       return items.slice(0, -1);
     });
   };
@@ -1349,13 +1270,13 @@ export default function App() {
           {page === "home" && <Home go={go} looks={looks} selectLook={selectLook} />}
           {catalogError && <p className="empty-state" role="status">{catalogError}</p>}
           {page === "browse" && <Browse go={go} pieces={garments} openGarment={openGarment} />}
-          {page === "garment" && <GarmentDetail item={selectedGarment} serverUrl={serverUrl} go={go} selectGarment={selectGarment} openOnMirror={openOnMirror} toggleLike={(id) => toggleArchiveList("likedIds", id)} saveItem={saveItem} addToBoard={(id) => setBoardPickerTarget({ type: 'garment', id })} createOutfit={(id) => setOutfitBuilder({ seed: id })} liked={!!selectedGarment && archiveState.likedIds.includes(selectedGarment.id)} saved={!!selectedGarment && archiveState.savedItemIds.includes(selectedGarment.id)} notify={notify} />}
+          {page === "garment" && <GarmentDetail item={selectedGarment} serverUrl={serverUrl} go={go} selectGarment={selectGarment} toggleLike={(id) => toggleArchiveList("likedIds", id)} saveItem={saveItem} addToBoard={(id) => setBoardPickerTarget({ type: 'garment', id })} createOutfit={(id) => setOutfitBuilder({ seed: id })} liked={!!selectedGarment && archiveState.likedIds.includes(selectedGarment.id)} saved={!!selectedGarment && archiveState.savedItemIds.includes(selectedGarment.id)} notify={notify} />}
           {page === "recommended" && <Recommended {...props} pieces={garments} userState={archiveState} toggleLike={(id) => toggleArchiveList("likedIds", id)} selectGarment={selectGarment} openGarment={openGarment} />}
           {page === "fashion" && <FashionWeek go={go} fashionLooks={looks} openLook={openLook} />}
           {page === "collections" && <Collections {...props} designers={designers} looks={looks} openLook={openLook} />}
-          {(page === "archive" || history.includes("archive")) && <div hidden={page !== "archive"}><Archive key={archiveMountKey} {...props} content={content} userState={archiveState} saveBoards={saveBoards} saveOutfit={saveOutfit} deleteOutfit={deleteOutfit} openBoardPicker={(type, id) => setBoardPickerTarget({ type, id })} startOutfit={(id, outfit) => setOutfitBuilder({ seed: id, outfit })} openGarment={openGarment} openArchiveLook={openLook} selectMirrorItems={selectMirrorItems} openOnMirror={openOnMirror} /></div>}
+          {page === "archive" && <Archive {...props} content={content} userState={archiveState} saveBoards={saveBoards} saveOutfit={saveOutfit} deleteOutfit={deleteOutfit} openBoardPicker={(type, id) => setBoardPickerTarget({ type, id })} startOutfit={(id, outfit) => setOutfitBuilder({ seed: id, outfit })} openGarment={openGarment} openArchiveLook={openLook} selectMirrorItems={selectMirrorItems} />}
           {page === "look" && <Look {...props} look={selectedLook || looks[0]} garments={garments} selectLook={selectLook} saveItem={saveItem} toggleLike={(id) => toggleArchiveList('likedIds', id)} liked={!!selectedLook && archiveState.likedIds.includes(selectedLook.id)} serverUrl={serverUrl} openGarment={openGarment} />}
-          {page === "mirror" && <Mirror {...props} mirrorState={mirrorState} publishMirrorState={publishMirrorState} sendMirrorCommand={sendMirrorCommand} connected={connected} serverUrl={serverUrl} setServerUrl={setServerUrl} looks={looks} garments={garments} archiveBoards={archiveState.boards} archiveOutfits={archiveState.outfits} selectLook={selectLook} saveCurrentLook={saveCurrentLook} />}
+          {page === "mirror" && <Mirror {...props} mirrorState={mirrorState} publishMirrorState={publishMirrorState} sendMirrorCommand={sendMirrorCommand} connected={connected} serverUrl={serverUrl} setServerUrl={setServerUrl} looks={looks} garments={garments} selectLook={selectLook} saveCurrentLook={saveCurrentLook} />}
           {page === "scan" && <Scan go={go} garments={garments} addToWardrobe={addToWardrobe} />}
           {page === "profile" && <Profile {...props} />}
           {page === "wardrobe" && <Wardrobe {...props} items={garments} userState={archiveState} toggleWardrobe={(id) => toggleArchiveList("wardrobeItemIds", id)} openGarment={openGarment} />}

@@ -136,25 +136,6 @@ interface VoiceQuestion {
 type OverlayKind = 'glasses' | 'top' | 'outerwear' | 'bottom' | 'dress' | 'shoes' | 'bag' | 'accessory';
 type CameraZoomTarget = 'face' | 'upperBody' | 'waist' | 'arms' | 'legs' | 'shoes' | 'body';
 type InformationPosition = 'left' | 'right' | 'top' | 'bottom';
-type InformationPanelPosition = 'right' | 'left' | 'top' | 'bottom';
-type InteractionMode = 'normal' | 'garment-browsing' | 'boards-carousel' | 'outfits-carousel' | 'full-archive' | 'archive-pieces' | 'archive-outfits' | 'board-contents' | 'information-panel-transition' | 'voice-confirmation';
-type CarouselType = 'boards' | 'outfits' | 'archive';
-type CarouselItem = { id: string; name: string; image: string; count: number; kind: 'board' | 'outfit' };
-type GarmentCategory = 'bottom' | 'shoes' | 'outerwear' | 'top' | 'accessory';
-type SharedEntityType = 'piece' | 'outfit' | 'board';
-interface MirrorNavigationSnapshot {
-  archiveView: 'archive' | 'items' | 'outfits' | 'boards' | 'board';
-  archivePanelOpen: boolean;
-  informationPanelOpen: boolean;
-  interactionMode: InteractionMode;
-  activeCarouselType: CarouselType | null;
-  carouselIndex: number;
-  activeCarouselItemId: string | null;
-  activeArchiveBoardId: string | null;
-  archiveSwipeIndex: number;
-  selectedItems: MirrorItem[];
-  activeInformationContent: { type: 'piece' | 'outfit' | 'board' | 'look'; id: string; name: string } | null;
-}
 
 const FACE_MODEL_URL =
   'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task';
@@ -200,19 +181,9 @@ export class TryOnComponent implements OnInit, AfterViewInit, OnDestroy {
   voiceQuestion: string | null = null;
   lastVoiceCommand = '';
   informationPanelOpen = true;
-  informationPanelPosition: InformationPanelPosition = 'right';
-  interactionMode: InteractionMode = 'normal';
-  activeGarmentCategory: GarmentCategory | null = null;
-  garmentBrowsingMode = false;
-  currentGarmentIndex = -1;
-  activeCarouselType: CarouselType | null = null;
-  carouselIndex = 0;
-  activeCarouselItemId: string | null = null;
-  activeInformationContent: { type: 'piece' | 'outfit' | 'board' | 'look'; id: string; name: string } | null = null;
-  dwellProgress = 0;
-  dwellPoint: Point | null = null;
+  informationPosition: InformationPosition = 'right';
   archivePanelOpen = false;
-  archiveView: 'archive' | 'items' | 'outfits' | 'boards' | 'board' = 'items';
+  archiveView: 'items' | 'outfits' | 'boards' | 'board' = 'items';
   archiveBoards: ArchiveBoard[] = [];
   archiveOutfits: ArchiveOutfit[] = [];
   archiveLooks: ArchiveLook[] = [];
@@ -247,7 +218,6 @@ export class TryOnComponent implements OnInit, AfterViewInit, OnDestroy {
   private pendingVoiceTranscript = '';
   private lastVoiceCommandTimer: number | null = null;
   private initialVoiceCommand = '';
-  private initialVoiceCommandConfirmed = false;
   private pendingVoiceQuestion: VoiceQuestion | null = null;
   private pendingVoiceResponseExpiresAt = 0;
   private pendingArchiveSave: PendingArchiveSave | null = null;
@@ -267,18 +237,6 @@ export class TryOnComponent implements OnInit, AfterViewInit, OnDestroy {
   private suggestionItems: WardrobeItem[] = [];
   private swipeGestureTracks = new Map<number, SwipeGestureTrack>();
   private lastRecommendationSwipeAt = 0;
-  private dwellStartedAt = 0;
-  private dwellAnchorPoint: Point | null = null;
-  private dwellCooldownUntil = 0;
-  private garmentBrowseItems: WardrobeItem[] = [];
-  private garmentBrowseOriginal: MirrorItem | null = null;
-  private lastStateUpdatedAt = 0;
-  private carouselTransitionTimer: number | null = null;
-  private voiceReplyExpiresAt = 0;
-  private voiceSpokenForCommand = false;
-  private pendingOpenEntity: { type: SharedEntityType; id: string; requestId?: string } | null = null;
-  private archiveNavigationHistory: MirrorNavigationSnapshot[] = [];
-  private archiveSessionSnapshot: MirrorNavigationSnapshot | null = null;
   archiveSwipeIndex = -1;
   private gestureFeedbackTimer: number | null = null;
   private raisedHandStartedAt: number | null = null;
@@ -291,9 +249,6 @@ export class TryOnComponent implements OnInit, AfterViewInit, OnDestroy {
     private sockets: SocketsService
   ) {}
 
-  get informationPosition(): InformationPosition { return this.informationPanelPosition; }
-  set informationPosition(position: InformationPosition) { this.informationPanelPosition = position; }
-
   ngOnInit(): void {
     this.migrateLegacyArchive();
     this.querySubscription = this.route.queryParamMap.subscribe(params => {
@@ -304,11 +259,6 @@ export class TryOnComponent implements OnInit, AfterViewInit, OnDestroy {
       this.itemImage = params.get('image') ?? '';
       this.autoStart = params.get('autostart') === '1';
       this.initialVoiceCommand = params.get('voice') ?? '';
-      this.initialVoiceCommandConfirmed = params.get('voiceConfirmed') === '1';
-      const openType = params.get('openType');
-      const openId = params.get('openId');
-      const openRequestId = params.get('openRequestId') || undefined;
-      if (['piece', 'outfit', 'board'].includes(openType || '') && openId) this.pendingOpenEntity = { type: openType as SharedEntityType, id: openId, requestId: openRequestId };
       this.selectedItems = this.itemName
         ? [{
             id: this.itemId,
@@ -328,21 +278,9 @@ export class TryOnComponent implements OnInit, AfterViewInit, OnDestroy {
     this.refreshArchiveItems();
     this.sockets.subscribe('mirror:state', (state: any) => {
       this.zone.run(() => { this.mirrorConnected = true; });
-      if (!state || !Array.isArray(state.selectedItems)) return;
-      if (state.updatedAt && state.updatedAt < this.lastStateUpdatedAt) return;
-      this.lastStateUpdatedAt = Number(state.updatedAt) || Date.now();
-      if (state.source !== 'mobile') {
-        this.zone.run(() => {
-          this.selectedItems = state.selectedItems;
-          this.applySharedInteractionState(state);
-          const current = this.selectedItems[this.selectedItems.length - 1];
-          if (current) this.setCurrentItem(current); else this.clearCurrentItem();
-        });
-        return;
-      }
+      if (!state || state.source !== 'mobile' || !Array.isArray(state.selectedItems)) return;
       this.zone.run(() => {
         this.selectedItems = state.selectedItems;
-        this.applySharedInteractionState(state);
         this.statusMessage = 'Your look has been updated from your phone.';
         const current = this.selectedItems[this.selectedItems.length - 1];
         if (current) this.setCurrentItem(current);
@@ -356,15 +294,7 @@ export class TryOnComponent implements OnInit, AfterViewInit, OnDestroy {
       });
     });
     this.sockets.subscribe('mirror:command', (command: any) => {
-      if (command?.action === 'open-entity' && ['piece', 'outfit', 'board'].includes(command.entityType) && typeof command.entityId === 'string') {
-        this.zone.run(() => {
-          const result = this.openSharedEntity(command.entityType, command.entityId, command.requestId);
-          if (result !== null && command.requestId) this.acknowledgeOpenEntity(command.requestId, result);
-        });
-      }
-      if (typeof command?.text === 'string' && command.wakeWordConfirmed === true) {
-        this.zone.run(() => { this.authorizeVoiceReply(); this.handleVoiceCommand(command.text); });
-      }
+      if (typeof command?.text === 'string') this.zone.run(() => this.handleVoiceCommand(command.text));
       if (command?.action === 'launch') void this.zone.run(() => this.startCamera());
     });
     this.sockets.subscribe('archive:state', (state: any) => {
@@ -375,161 +305,8 @@ export class TryOnComponent implements OnInit, AfterViewInit, OnDestroy {
       });
     });
     this.sockets.subscribe('disconnect', () => this.zone.run(() => { this.mirrorConnected = false; }));
-    this.sockets.subscribe('connect', () => this.zone.run(() => { this.mirrorConnected = true; this.refreshArchiveItems(); }));
-  }
-
-  private applySharedInteractionState(state: any): void {
-    if (['right', 'left', 'top', 'bottom'].includes(state.informationPanelPosition)) this.informationPanelPosition = state.informationPanelPosition;
-    if (typeof state.informationPanelOpen === 'boolean') this.informationPanelOpen = state.informationPanelOpen;
-    if (state.selectedBoardId) {
-      this.activeArchiveBoardId = String(state.selectedBoardId);
-      this.activeInformationContent = { type: 'board', id: String(state.selectedBoardId), name: this.archiveBoards.find(board => board.id === String(state.selectedBoardId))?.name || 'Selected board' };
-      this.archivePanelOpen = true; this.archiveView = 'board';
-    } else if ('selectedBoardId' in state && this.activeInformationContent?.type === 'board') {
-      this.activeInformationContent = null;
-    }
-    if (state.selectedOutfitId) {
-      const outfit = this.archiveOutfits.find(item => item.id === String(state.selectedOutfitId));
-      this.activeInformationContent = { type: 'outfit', id: String(state.selectedOutfitId), name: outfit?.name || 'Selected outfit' };
-      this.archivePanelOpen = true; this.archiveView = 'outfits';
-    } else if ('selectedOutfitId' in state && this.activeInformationContent?.type === 'outfit') {
-      this.activeInformationContent = null;
-    }
-    if (state.selectedPieceId) {
-      const piece = this.archiveItems.find(item => String(item.id) === String(state.selectedPieceId));
-      this.activeInformationContent = { type: 'piece', id: String(state.selectedPieceId), name: piece?.name || 'Selected piece' };
-      this.archivePanelOpen = true;
-    } else if ('selectedPieceId' in state && this.activeInformationContent?.type === 'piece') {
-      this.activeInformationContent = null;
-    }
-    if (state.activeCarouselType === 'boards' || state.activeCarouselType === 'outfits' || state.activeCarouselType === 'archive') {
-      this.activeCarouselType = state.activeCarouselType;
-      this.interactionMode = state.activeCarouselType === 'boards' ? 'boards-carousel' : state.activeCarouselType === 'outfits' ? 'outfits-carousel' : 'full-archive';
-      this.carouselIndex = Math.max(0, Number(state.carouselIndex) || 0);
-      this.activeCarouselItemId = state.activeCarouselItemId || null;
-      if (!this.archiveItemsLoaded) this.refreshArchiveItems();
-    } else if (state.source === 'mobile' || state.activeCarouselType === null) {
-      this.activeCarouselType = null;
-      this.garmentBrowsingMode = Boolean(state.garmentBrowsingMode);
-      this.activeGarmentCategory = state.activeGarmentCategory || null;
-      this.interactionMode = this.garmentBrowsingMode ? 'garment-browsing' : (state.currentInteractionMode === 'voice-confirmation' ? 'voice-confirmation' : 'normal');
-      if (this.garmentBrowsingMode && this.activeGarmentCategory) {
-        this.garmentBrowseItems = this.archiveItems.filter(item => this.categoryPattern(this.activeGarmentCategory!).test(`${item.category} ${item.slot || ''} ${item.name}`));
-        this.currentGarmentIndex = Math.max(0, Number(state.currentGarmentIndex) || 0);
-        this.garmentBrowseOriginal = null;
-      }
-    }
-  }
-
-  private captureNavigationSnapshot(): MirrorNavigationSnapshot {
-    return {
-      archiveView: this.archiveView, archivePanelOpen: this.archivePanelOpen,
-      informationPanelOpen: this.informationPanelOpen, interactionMode: this.interactionMode,
-      activeCarouselType: this.activeCarouselType, carouselIndex: this.carouselIndex,
-      activeCarouselItemId: this.activeCarouselItemId, activeArchiveBoardId: this.activeArchiveBoardId,
-      archiveSwipeIndex: this.archiveSwipeIndex, selectedItems: [...this.selectedItems],
-      activeInformationContent: this.activeInformationContent ? { ...this.activeInformationContent } : null
-    };
-  }
-
-  private beginArchiveSession(): void {
-    if (!this.archiveSessionSnapshot) {
-      this.archiveSessionSnapshot = this.captureNavigationSnapshot();
-    }
-  }
-
-  private restoreNavigationSnapshot(snapshot: MirrorNavigationSnapshot): void {
-    this.archiveView = snapshot.archiveView; this.archivePanelOpen = snapshot.archivePanelOpen;
-    this.informationPanelOpen = snapshot.informationPanelOpen; this.interactionMode = snapshot.interactionMode;
-    this.activeCarouselType = snapshot.activeCarouselType; this.carouselIndex = snapshot.carouselIndex;
-    this.activeCarouselItemId = snapshot.activeCarouselItemId; this.activeArchiveBoardId = snapshot.activeArchiveBoardId;
-    this.archiveSwipeIndex = snapshot.archiveSwipeIndex; this.selectedItems = [...snapshot.selectedItems];
-    this.activeInformationContent = snapshot.activeInformationContent ? { ...snapshot.activeInformationContent } : null;
-    this.refreshCurrentItemAfterArchiveChange(); this.publishMirrorState(); this.updateInteractionState();
-  }
-
-  private goBackInMirror(): void {
-    const previous = this.archiveNavigationHistory.pop();
-    if (previous) { this.restoreNavigationSnapshot(previous); return; }
-    if (this.archiveSessionSnapshot) { this.closeArchiveBrowsing(); return; }
-    if (this.activeCarouselType) { this.closePersonalCarousel(); return; }
-    this.closeSelectedArchiveDetail();
-  }
-
-  goBack(): void { this.goBackInMirror(); }
-
-  private closeSelectedArchiveDetail(): void {
-    const previous = this.archiveNavigationHistory.pop();
-    if (previous) this.restoreNavigationSnapshot(previous);
-    else {
-      this.activeInformationContent = null;
-      this.archiveSwipeIndex = -1;
-      this.selectedItems = [];
-      this.clearCurrentItem(); this.publishMirrorState(); this.updateInteractionState();
-    }
-  }
-
-  closeSelectedDetail(): void { this.closeSelectedArchiveDetail(); }
-
-  private closeArchiveBrowsing(): void {
-    const root = this.archiveSessionSnapshot;
-    this.archiveSessionSnapshot = null; this.archiveNavigationHistory = [];
-    if (root) { this.restoreNavigationSnapshot(root); return; }
-    this.archivePanelOpen = false; this.archiveView = 'items'; this.activeArchiveBoardId = null;
-    this.activeCarouselType = null; this.activeCarouselItemId = null; this.activeInformationContent = null;
-    this.archiveSwipeIndex = -1; this.interactionMode = 'normal';
-    this.selectedItems = []; this.clearCurrentItem(); this.publishMirrorState(); this.updateInteractionState();
-  }
-
-  closeArchive(): void { this.closeArchiveBrowsing(); }
-
-  private acknowledgeOpenEntity(requestId: string, received: boolean): void {
-    this.sockets.publish('mirror:command:ack', { requestId, received });
-  }
-
-  private openSharedEntity(type: SharedEntityType, id: string, requestId?: string): boolean | null {
-    if (!this.archiveItemsLoaded) {
-      this.pendingOpenEntity = { type, id, requestId }; this.refreshArchiveItems(); return null;
-    }
-    const entityExists = type === 'board' ? this.archiveBoards.some(item => item.id === id)
-      : type === 'outfit' ? this.archiveOutfits.some(item => item.id === id)
-      : this.archiveItems.some(item => String(item.id) === id);
-    if (!entityExists) return false;
-    const outfitToOpen = type === 'outfit' ? this.archiveOutfits.find(item => item.id === id) : undefined;
-    const outfitGarments = outfitToOpen ? this.archiveItemsForIds(outfitToOpen.garmentIds) : [];
-    if (outfitToOpen && outfitGarments.length !== new Set(outfitToOpen.garmentIds).size) return false;
-    this.beginArchiveSession(); this.archiveNavigationHistory.push(this.captureNavigationSnapshot());
-    this.archivePanelOpen = true; this.informationPanelOpen = true; this.activeCarouselType = null;
-    this.closeRecommendations();
-    if (type === 'board') {
-      const board = this.archiveBoards.find(item => item.id === id);
-      if (board) this.openArchiveBoard(board, false);
-      return Boolean(board);
-    }
-    if (type === 'outfit') {
-      const outfit = outfitToOpen;
-      if (!outfit) return false;
-      this.archiveView = 'outfits'; this.activeInformationContent = { type, id, name: outfit.name };
-      const entry = this.archiveSwipeEntries.find(item => item.id === `outfit:${id}`);
-      if (entry) {
-        this.archiveSwipeIndex = this.archiveSwipeEntries.indexOf(entry);
-        this.selectedItems = outfitGarments.map(item => this.toMirrorItem(item));
-        const current = this.selectedItems[this.selectedItems.length - 1]; if (current) this.setCurrentItem(current);
-      }
-    } else {
-      const piece = this.archiveItems.find(item => String(item.id) === id);
-      if (!piece) return false;
-      this.archiveView = 'items'; this.activeInformationContent = { type, id, name: piece.name };
-      this.archiveSwipeIndex = this.archiveSwipeEntries.findIndex(entry => entry.id === `garment:${id}`);
-      const mirrorItem = this.toMirrorItem(piece);
-      const slot = this.overlaySlotFor(mirrorItem);
-      this.selectedItems = [...this.selectedItems.filter(item => this.overlaySlotFor(item) !== slot), mirrorItem];
-      this.setCurrentItem(mirrorItem);
-    }
-    this.interactionMode = type === 'piece' ? 'archive-pieces' : 'archive-outfits';
-    this.publishMirrorState();
-    if (!this.cameraActive && !this.cameraStarting) void this.startCamera();
-    return true;
+    this.sockets.subscribe('connect', () => this.zone.run(() => { this.mirrorConnected = true; }));
+    this.sockets.publish('mirror:join', {});
   }
 
   ngAfterViewInit(): void {
@@ -539,15 +316,7 @@ export class TryOnComponent implements OnInit, AfterViewInit, OnDestroy {
     if (this.initialVoiceCommand) {
       const command = this.initialVoiceCommand;
       this.initialVoiceCommand = '';
-      window.setTimeout(() => this.zone.run(() => {
-        if (this.initialVoiceCommandConfirmed) { this.authorizeVoiceReply(); this.handleVoiceCommand(command); }
-      }), 0);
-    }
-    if (this.pendingOpenEntity) {
-      const entity = this.pendingOpenEntity;
-      this.pendingOpenEntity = null;
-      const result = this.openSharedEntity(entity.type, entity.id, entity.requestId);
-      if (result !== null && entity.requestId) this.acknowledgeOpenEntity(entity.requestId, result);
+      window.setTimeout(() => this.zone.run(() => this.handleVoiceCommand(command)), 0);
     }
   }
 
@@ -561,7 +330,6 @@ export class TryOnComponent implements OnInit, AfterViewInit, OnDestroy {
       this.voiceRestartTimer = null;
     }
     this.stopCamera();
-    if (this.carouselTransitionTimer !== null) window.clearTimeout(this.carouselTransitionTimer);
     this.faceLandmarker?.close();
     this.poseLandmarker?.close();
   }
@@ -914,18 +682,6 @@ export class TryOnComponent implements OnInit, AfterViewInit, OnDestroy {
     return this.archiveBoards.find(board => board.id === this.activeArchiveBoardId);
   }
 
-  get selectedArchiveEntityItems(): WardrobeItem[] {
-    if (this.activeInformationContent?.type === 'outfit') {
-      const outfit = this.archiveOutfits.find(item => item.id === this.activeInformationContent!.id);
-      return this.archiveItemsForIds(outfit?.garmentIds || []);
-    }
-    if (this.activeInformationContent?.type === 'piece') {
-      const piece = this.archiveItems.find(item => String(item.id) === this.activeInformationContent!.id);
-      return piece ? [piece] : [];
-    }
-    return [];
-  }
-
   get archiveSwipeEntries(): ArchiveSwipeEntry[] {
     if (this.archiveView === 'board') {
       const board = this.activeArchiveBoard;
@@ -971,244 +727,19 @@ export class TryOnComponent implements OnInit, AfterViewInit, OnDestroy {
     }));
   }
 
-  get carouselItems(): CarouselItem[] {
-    const boards: CarouselItem[] = this.archiveBoards.map(board => ({
-      id: board.id, name: board.name, image: this.archiveImage(board.coverImage) || this.boardCover(board),
-      count: board.items?.length || board.itemIds?.length || 0, kind: 'board'
-    }));
-    const outfits: CarouselItem[] = this.archiveOutfits.map(outfit => ({
-      id: outfit.id, name: outfit.name, image: this.archiveImage(outfit.coverImage) || this.archiveItemsForIds(outfit.garmentIds)[0]?.image || '',
-      count: outfit.garmentIds.length, kind: 'outfit'
-    }));
-    if (this.activeCarouselType === 'boards') return boards;
-    if (this.activeCarouselType === 'outfits') return outfits;
-    if (this.activeCarouselType === 'archive') return [...outfits, ...boards];
-    return [];
-  }
-
-  get carouselVisibleItems(): Array<CarouselItem & { index: number }> {
-    const items = this.carouselItems;
-    if (items.length === 0) return [];
-    if (items.length === 1 || items.length === 2) {
-      const index = this.carouselIndex % items.length;
-      return [{ ...items[index], index }];
-    }
-    return [-1, 0, 1].map(offset => {
-      const index = (this.carouselIndex + offset + items.length) % items.length;
-      return { ...items[index], index };
-    });
-  }
-
-  private boardCover(board: ArchiveBoard): string {
-    const first = [...(board.items || [])].sort((left, right) => (left.position || 0) - (right.position || 0))[0];
-    const entityId = first?.entityId || board.itemIds?.[0];
-    if (!entityId) return '';
-    const isOutfit = first?.entityType === 'outfit' || (!first && this.archiveOutfits.some(item => item.id === entityId));
-    if (isOutfit) {
-      const outfit = this.archiveOutfits.find(item => item.id === entityId);
-      return this.archiveImage(outfit?.coverImage) || this.archiveItemsForIds(outfit?.garmentIds || [])[0]?.image || '';
-    }
-    return this.archiveItems.find(item => String(item.id) === entityId)?.image || '';
-  }
-
-  get dwellCircleOffset(): number { return 100 * (1 - this.dwellProgress); }
-
-  private updateInteractionState(extra: Record<string, unknown> = {}): void {
-    this.sockets.publish('mirror:state:update', {
-      source: 'desktop', selectedItems: this.selectedItems, informationPanelOpen: this.informationPanelOpen,
-      informationPanelPosition: this.informationPanelPosition, currentInteractionMode: this.interactionMode,
-      activeGarmentCategory: this.activeGarmentCategory, garmentBrowsingMode: this.garmentBrowsingMode,
-      currentGarmentIndex: this.currentGarmentIndex, activeCarouselType: this.activeCarouselType,
-      activeCarouselItemId: this.activeCarouselItemId, carouselIndex: this.carouselIndex,
-      selectedBoardId: this.activeInformationContent?.type === 'board' ? this.activeInformationContent.id : null,
-      selectedOutfitId: this.activeInformationContent?.type === 'outfit' ? this.activeInformationContent.id : null,
-      selectedPieceId: this.activeInformationContent?.type === 'piece' ? this.activeInformationContent.id : null,
-      lastVoiceCommand: this.lastVoiceCommand, updatedAt: Date.now(), cameraRequested: this.cameraActive, ...extra
-    });
-  }
-
-  private openPersonalCarousel(type: CarouselType): void {
-    this.beginArchiveSession();
-    this.archiveNavigationHistory = [];
-    this.activeInformationContent = null;
-    this.clearUnconfirmedArchivePreview();
-    this.closeRecommendations();
-    this.informationPanelOpen = false;
-    this.archivePanelOpen = false;
-    this.activeCarouselType = type;
-    this.interactionMode = type === 'boards' ? 'boards-carousel' : type === 'outfits' ? 'outfits-carousel' : 'full-archive';
-    this.carouselIndex = 0;
-    this.activeCarouselItemId = this.carouselItems[0]?.id || null;
-    if (type === 'archive') this.archiveView = 'archive';
-    this.voiceStatus = type === 'boards' ? 'Your boards' : type === 'outfits' ? 'Your outfits' : 'Your archive';
-    this.refreshArchiveItems();
-    if (this.archiveItemsLoaded && !this.carouselItems.length) this.voiceStatus = type === 'boards' ? 'You do not have any boards yet.' : type === 'outfits' ? 'You do not have any saved outfits yet.' : 'Your archive has no saved outfits or boards yet.';
-    this.updateInteractionState();
-  }
-
-  navigateCarousel(direction: number): void {
-    const items = this.carouselItems;
-    if (!items.length) return;
-    this.carouselIndex = (this.carouselIndex + direction + items.length) % items.length;
-    this.activeCarouselItemId = items[this.carouselIndex].id;
-    this.voiceStatus = items[this.carouselIndex].name;
-    this.updateInteractionState();
-  }
-
-  selectCarouselItem(item = this.carouselItems[this.carouselIndex]): void {
-    if (!item || !this.activeCarouselType) return;
-    const type = this.activeCarouselType;
-    this.activeCarouselItemId = item.id;
-    this.interactionMode = 'information-panel-transition';
-    this.updateInteractionState();
-    this.carouselTransitionTimer = window.setTimeout(() => {
-      this.carouselTransitionTimer = null;
-      this.finishCarouselSelection(item, type);
-    }, 500);
-  }
-
-  private finishCarouselSelection(item: CarouselItem, type: CarouselType): void {
-    if (item.kind === 'board') {
-      const board = this.archiveBoards.find(entry => entry.id === item.id);
-      if (board) {
-        this.openArchiveBoard(board);
-      }
-      this.voiceStatus = `${item.name} selected`;
-    } else {
-      const outfit = this.archiveOutfits.find(entry => entry.id === item.id);
-      if (outfit) {
-        const previous = this.captureNavigationSnapshot();
-        previous.interactionMode = type === 'archive' ? 'full-archive' : 'outfits-carousel'; previous.informationPanelOpen = false;
-        this.archiveNavigationHistory.push(previous);
-        this.informationPanelOpen = true;
-        this.activeInformationContent = { type: 'outfit', id: outfit.id, name: outfit.name };
-        this.archiveView = 'outfits'; this.archivePanelOpen = true;
-        const index = this.archiveSwipeEntries.findIndex(entry => entry.id === `outfit:${outfit.id}`);
-        if (index >= 0) {
-          this.archiveSwipeIndex = index;
-          this.selectedItems = this.archiveItemsForIds(outfit.garmentIds).map(garment => this.toMirrorItem(garment));
-          const current = this.selectedItems[this.selectedItems.length - 1]; if (current) this.setCurrentItem(current);
-          this.publishMirrorState();
-        }
-      }
-      this.voiceStatus = `${item.name} selected`;
-    }
-    this.speak(this.voiceStatus);
-    this.activeCarouselType = null;
-    this.interactionMode = this.archiveView === 'board' ? 'board-contents' : type === 'archive' ? 'full-archive' : 'normal';
-    this.updateInteractionState();
-  }
-
-  closePersonalCarousel(): void {
-    if (this.carouselTransitionTimer !== null) { window.clearTimeout(this.carouselTransitionTimer); this.carouselTransitionTimer = null; }
-    this.activeCarouselType = null; this.interactionMode = 'normal'; this.activeCarouselItemId = null; this.updateInteractionState();
-  }
-
-  browseArchivePieces(): void {
-    this.activeCarouselType = null;
-    this.activeCarouselItemId = null;
-    this.informationPanelOpen = true;
-    this.archivePanelOpen = true;
-    this.openArchiveView('items');
-    this.refreshArchiveItems();
-  }
-
-  setInformationPanelPosition(position: InformationPanelPosition): void {
-    this.informationPanelPosition = position;
-    this.informationPanelOpen = true;
-    this.voiceStatus = `Information panel moved to the ${position}.`;
-    this.updateInteractionState();
-    this.speak(this.voiceStatus);
-  }
-
-  private startGarmentBrowsing(category: GarmentCategory): void {
-    const key = this.categoryPattern(category);
-    this.garmentBrowseItems = this.archiveItems.filter(item => key.test(`${item.category} ${item.slot || ''} ${item.name}`));
-    if (!this.garmentBrowseItems.length) {
-      this.voiceStatus = `I could not find ${this.categoryLabel(category)} in the shared archive.`;
-      this.speak(this.voiceStatus); return;
-    }
-    this.clearUnconfirmedArchivePreview(); this.closeRecommendations(); this.activeCarouselType = null;
-    this.archivePanelOpen = false; this.garmentBrowsingMode = true; this.activeGarmentCategory = category;
-    this.interactionMode = 'garment-browsing';
-    this.garmentBrowseOriginal = this.selectedItems.find(item => key.test(`${item.category} ${item.slot || ''} ${item.name}`)) || null;
-    const currentIndex = this.garmentBrowseItems.findIndex(item => String(item.id) === this.garmentBrowseOriginal?.id);
-    this.currentGarmentIndex = currentIndex >= 0 ? currentIndex : 0;
-    this.previewGarmentAt(this.currentGarmentIndex);
-    this.voiceStatus = `Browsing ${this.categoryLabel(category)}…`;
-    this.updateInteractionState();
-  }
-
-  private categoryPattern(category: GarmentCategory): RegExp {
-    const patterns: Record<GarmentCategory, RegExp> = {
-      bottom: /bottom|lower|trouser|pants|jeans|skirt/i, shoes: /shoe|footwear/i,
-      outerwear: /outerwear|jacket|coat/i, top: /top|shirt|blouse|tee|upper/i, accessory: /accessor|bag|glass|jewel/i
-    };
-    return patterns[category];
-  }
-
-  private categoryLabel(category: GarmentCategory): string {
-    return ({ bottom: 'trousers', shoes: 'shoes', outerwear: 'jackets', top: 'tops', accessory: 'accessories' } as const)[category];
-  }
-
-  private previewGarmentAt(index: number): void {
-    if (!this.garmentBrowseItems.length) return;
-    this.currentGarmentIndex = (index + this.garmentBrowseItems.length) % this.garmentBrowseItems.length;
-    const next = this.toMirrorItem(this.garmentBrowseItems[this.currentGarmentIndex]);
-    const category = this.activeGarmentCategory!;
-    const replace = this.categoryPattern(category);
-    this.selectedItems = [...this.selectedItems.filter(item => !replace.test(`${item.category} ${item.slot || ''} ${item.name}`)), next];
-    this.setCurrentItem(next); this.voiceStatus = `${next.name} previewed`;
-    this.publishMirrorState(); this.updateInteractionState();
-  }
-
-  previewGarmentFromControl(direction: number): void { this.previewGarmentAt(this.currentGarmentIndex + direction); }
-
-  private detectHandDwell(pose: NormalizedLandmark[], now: number): void {
-    if (this.interactionMode !== 'normal') { this.resetDwell(); return; }
-    const wrist = [pose[15], pose[16]].filter(point => point && (point.visibility ?? 0) > .55)
-      .map(point => ({ x: point.x, y: point.y, visibleX: 1 - point.x })).find(point => point.visibleX > .76 && point.y > .08 && point.y < .92);
-    if (!wrist || now < this.dwellCooldownUntil) { this.resetDwell(); return; }
-    if (this.dwellAnchorPoint && Math.hypot(wrist.x - this.dwellAnchorPoint.x, wrist.y - this.dwellAnchorPoint.y) > .075) { this.resetDwell(); return; }
-    if (!this.dwellStartedAt) { this.dwellStartedAt = now; this.dwellAnchorPoint = wrist; }
-    this.dwellPoint = { x: wrist.x, y: wrist.y };
-    this.dwellProgress = Math.min(1, (now - this.dwellStartedAt) / 1000);
-    if (this.dwellProgress >= 1) {
-      this.informationPanelOpen = !this.informationPanelOpen;
-      this.voiceStatus = this.informationPanelOpen ? 'Information panel opened.' : 'Information panel closed.';
-      this.setGestureFeedback(this.informationPanelOpen ? 'Information panel opened' : 'Information panel closed');
-      this.dwellCooldownUntil = now + 1400; this.resetDwell(); this.updateInteractionState();
-    }
-  }
-
-  private resetDwell(): void { this.dwellStartedAt = 0; this.dwellAnchorPoint = null; this.dwellPoint = null; this.dwellProgress = 0; }
-
-  activateGarmentCategory(category: GarmentCategory): void {
-    if (!this.archiveItemsLoaded) { this.pendingArchiveVoiceCommand = `browse ${category === 'bottom' ? 'pants' : category === 'outerwear' ? 'jacket' : category === 'accessory' ? 'accessories' : category}`; this.refreshArchiveItems(); return; }
-    this.startGarmentBrowsing(category);
-  }
-
-  cancelGarmentBrowse(): void { this.handleVoiceCommand('cancel'); }
-
   archiveEntryIsSelected(entry: ArchiveSwipeEntry): boolean {
     return entry.items.length > 0
       && entry.items.every(item => this.isArchiveItemSelected(item));
   }
 
   openArchiveView(view: 'items' | 'outfits' | 'boards'): void {
-    this.beginArchiveSession();
-    if (this.activeInformationContent) this.archiveNavigationHistory = [];
     this.clearUnconfirmedArchivePreview();
-    this.activeCarouselType = null; this.activeCarouselItemId = null;
-    this.garmentBrowsingMode = false; this.activeGarmentCategory = null;
     this.archiveView = view;
     this.activeArchiveBoardId = null;
-    this.activeInformationContent = null;
     this.archiveSwipeIndex = -1;
     this.pendingVoiceQuestion = null;
     this.voiceQuestion = null;
     this.pendingArchiveViewPreview = null;
-    this.interactionMode = view === 'items' ? 'archive-pieces' : view === 'outfits' ? 'archive-outfits' : 'boards-carousel';
     if (view === 'items' || view === 'outfits') {
       if (this.archiveItemsLoaded) {
         if (!this.previewInitialArchiveEntry()) {
@@ -1223,23 +754,12 @@ export class TryOnComponent implements OnInit, AfterViewInit, OnDestroy {
     }
   }
 
-  openArchiveBoard(board: ArchiveBoard, preservePrevious = true): void {
-    this.beginArchiveSession();
-    if (preservePrevious) {
-      const previous = this.captureNavigationSnapshot();
-      if (this.activeCarouselType) previous.interactionMode = this.activeCarouselType === 'boards' ? 'boards-carousel' : this.activeCarouselType === 'outfits' ? 'outfits-carousel' : 'full-archive';
-      this.archiveNavigationHistory.push(previous);
-    }
-    this.informationPanelOpen = true;
+  openArchiveBoard(board: ArchiveBoard): void {
     this.clearUnconfirmedArchivePreview();
     this.closeRecommendations();
-    this.activeCarouselType = null;
-    this.activeCarouselItemId = null;
     this.archivePanelOpen = true;
     this.archiveView = 'board';
-    this.interactionMode = 'board-contents';
     this.activeArchiveBoardId = board.id;
-    this.activeInformationContent = { type: 'board', id: board.id, name: board.name };
     this.archiveSwipeIndex = -1;
     this.pendingVoiceQuestion = null;
     this.voiceQuestion = null;
@@ -1250,7 +770,6 @@ export class TryOnComponent implements OnInit, AfterViewInit, OnDestroy {
       this.voiceStatus = `${board.name} has no available items to preview. Add pieces or outfits to it in My archive on your phone.`;
       this.speak(this.voiceStatus);
     }
-    this.updateInteractionState();
   }
 
   selectArchiveEntry(entry: ArchiveSwipeEntry, index: number): void {
@@ -1259,14 +778,22 @@ export class TryOnComponent implements OnInit, AfterViewInit, OnDestroy {
       this.speak(this.voiceStatus);
       return;
     }
-    const previous = this.captureNavigationSnapshot();
-    previous.archiveSwipeIndex = index;
-    this.archiveNavigationHistory.push(previous);
     this.archiveSwipeIndex = index;
-    this.previewArchiveEntryAt(index);
-    const type = entry.type === 'outfit' ? 'outfit' : 'piece';
-    this.activeInformationContent = { type, id: entry.id.replace(/^(garment|outfit):/, ''), name: entry.name };
-    this.voiceStatus = `${entry.name} previewed.`;
+    const entryIds = new Set(entry.items.map(item => String(item.id)));
+    const alreadySelected = entry.items.every(item => this.isArchiveItemSelected(item));
+    if (alreadySelected) {
+      entryIds.forEach(id => this.confirmedArchiveItemIds.delete(id));
+      this.selectedItems = this.selectedItems.filter(item => !entryIds.has(String(item.id)));
+      this.refreshCurrentItemAfterArchiveChange();
+      this.voiceStatus = `Removed ${entry.name} from your look.`;
+      this.statusMessage = this.voiceStatus;
+      this.publishMirrorState();
+      return;
+    }
+
+    this.previewArchiveEntry(entry, false);
+    entryIds.forEach(id => this.confirmedArchiveItemIds.add(id));
+    this.voiceStatus = `Added ${entry.name} to your look.`;
     this.statusMessage = this.voiceStatus;
     this.publishMirrorState();
     if (!this.cameraActive && !this.cameraStarting) void this.startCamera();
@@ -1395,21 +922,40 @@ export class TryOnComponent implements OnInit, AfterViewInit, OnDestroy {
   }
 
   selectArchiveItem(item: WardrobeItem): void {
+    this.pendingVoiceQuestion = null;
+    this.voiceQuestion = null;
     const archiveIndex = this.myArchiveItems.findIndex(
       archiveItem => String(archiveItem.id) === String(item.id)
     );
-    const previous = this.captureNavigationSnapshot();
-    previous.archiveSwipeIndex = archiveIndex;
-    this.archiveNavigationHistory.push(previous);
-    this.archiveSwipeIndex = archiveIndex;
-    this.activeInformationContent = { type: 'piece', id: String(item.id), name: item.name };
-    const mirrorItem = this.toMirrorItem(item);
-    const slot = this.overlaySlotFor(mirrorItem);
-    this.selectedItems = [...this.selectedItems.filter(selected => this.overlaySlotFor(selected) !== slot), mirrorItem];
-    this.setCurrentItem(mirrorItem);
+    if (archiveIndex >= 0) {
+      this.archiveSwipeIndex = archiveIndex;
+    }
+    this.suggestionItems = this.suggestionItems.filter(
+      suggestion => String(suggestion.id) !== String(item.id)
+    );
+    const recommendationIndex = this.recommendedArchiveItems.findIndex(
+      recommendation => String(recommendation.id) === String(item.id)
+    );
+    if (recommendationIndex >= 0) {
+      this.recommendationIndex = recommendationIndex;
+    }
+    if (this.isArchiveItemSelected(item)) {
+      this.confirmedArchiveItemIds.delete(String(item.id));
+      this.removeItemFromLook(String(item.id));
+      this.statusMessage = `Removed ${item.name} from your look.`;
+      this.voiceStatus = `Removed ${item.name} from the mirror.`;
+      this.publishMirrorState();
+      return;
+    }
+
+    this.selectItem(item);
+    if (archiveIndex >= 0) {
+      this.confirmedArchiveItemIds.add(String(item.id));
+    }
     this.statusMessage = this.cameraActive
-      ? `Previewing ${item.name}.`
-      : `Camera is off. Enable it to see ${item.name} in your look.`;
+      ? `Trying on ${item.name}.`
+      : `Added ${item.name}. Enable the camera or say “turn on camera” to try it on.`;
+    this.voiceStatus = `Added ${item.name} to your look.`;
     this.publishMirrorState();
     if (!this.cameraActive && !this.cameraStarting) void this.startCamera();
   }
@@ -1559,7 +1105,6 @@ export class TryOnComponent implements OnInit, AfterViewInit, OnDestroy {
 
   toggleInformationPanel(): void {
     this.informationPanelOpen = !this.informationPanelOpen;
-    this.updateInteractionState();
   }
 
   saveLook(): void {
@@ -1734,7 +1279,6 @@ export class TryOnComponent implements OnInit, AfterViewInit, OnDestroy {
       }
       this.wakeWordExpiresAt = 0;
       this.voiceCommandContinuationExpiresAt = Date.now() + VOICE_COMMAND_CONTINUATION_TIMEOUT;
-      this.authorizeVoiceReply();
       this.handleVoiceCommand(command, transcript);
       return;
     }
@@ -1774,76 +1318,8 @@ export class TryOnComponent implements OnInit, AfterViewInit, OnDestroy {
     }, VOICE_COMMAND_CONTINUATION_TIMEOUT);
     const command = this.toEnglishVoiceCommand(this.normalizeVoiceText(transcript));
 
-    const position = command.match(/\b(?:left|right|top|bottom)\b/);
-    if (/\b(?:information|panel)\b/.test(command) && /\b(?:move|put|display|place|position|show)\b/.test(command) && position) {
-      this.setInformationPanelPosition(position[0] as InformationPanelPosition); return;
-    }
-    if (this.activeCarouselType && /^(?:close|cancel|go back|back|close the carousel)$/.test(command)) { this.closePersonalCarousel(); this.voiceStatus = 'Carousel closed.'; return; }
-    if (this.activeCarouselType && /^(?:show me )?(?:the )?next(?: one)?$/.test(command)) { this.navigateCarousel(1); return; }
-    if (this.activeCarouselType && /^(?:show me )?(?:the )?previous(?: one)?$/.test(command)) { this.navigateCarousel(-1); return; }
-    if (this.activeCarouselType) {
-      const currentSelection = command.match(/^(?:select|open|choose)\s+(?:this|these|the|current|selected)\s+(boards?|outfits?|items?|pieces?)$/);
-      const currentItem = this.carouselItems[this.carouselIndex];
-      const requestedKind = currentSelection?.[1].startsWith('board') ? 'board' : currentSelection?.[1].startsWith('outfit') ? 'outfit' : null;
-      if (currentSelection && currentItem && requestedKind === currentItem.kind) {
-        this.selectCarouselItem(currentItem);
-        return;
-      }
-      const choose = command.match(/^(?:i choose|choose|select|open)\s+(.+)$/);
-      if (choose) {
-        const query = this.normalizeArchiveText(choose[1]);
-        const matches = this.carouselItems.filter(item => this.normalizeArchiveText(item.name) === query || this.normalizeArchiveText(item.name).includes(query) || query.includes(this.normalizeArchiveText(item.name)));
-        if (matches.length === 1) this.selectCarouselItem(matches[0]);
-        else { this.voiceStatus = matches.length ? `Several items match. Please say the full name: ${matches.map(item => item.name).join(', ')}.` : `I could not find “${choose[1]}” in this carousel.`; this.speak(this.voiceStatus); }
-        return;
-      }
-    }
-    const selectArchive = command.match(/^select\s+(?:(?:this|the|current)\s+)?(outfit|item|piece)(?:\s+(.+))?$/);
-    if (selectArchive && this.archivePanelOpen && !this.activeCarouselType) {
-      const kind = selectArchive[1];
-      const entries = this.archiveSwipeEntries;
-      const candidates = entries.filter(entry => kind === 'outfit' ? entry.type === 'outfit' : entry.type === 'garment');
-      const query = this.normalizeArchiveText(selectArchive[2] || '');
-      const matches = query
-        ? candidates.filter(entry => {
-          const name = this.normalizeArchiveText(entry.name);
-          return name === query || name.includes(query) || query.includes(name) || query.split(' ').filter(token => token.length > 2).every(token => name.includes(token));
-        })
-        : candidates.filter(entry => entries[this.archiveSwipeIndex]?.id === entry.id);
-      if (matches.length === 1) {
-        const index = entries.indexOf(matches[0]); this.selectArchiveEntry(matches[0], index);
-      } else {
-        this.voiceStatus = matches.length ? `Which one did you mean: ${matches.map(entry => entry.name).join(' or ')}?` : query ? `I could not find ${selectArchive[2]} here.` : `There is no current ${kind} selected.`;
-        this.speak(this.voiceStatus);
-      }
-      return;
-    }
-    if (this.garmentBrowsingMode) {
-      if (/^(?:cancel|go back|back|no|restore)$/.test(command)) {
-        if (this.garmentBrowseOriginal) {
-          this.selectedItems = [...this.selectedItems.filter(item => !this.categoryPattern(this.activeGarmentCategory!).test(`${item.category} ${item.slot || ''} ${item.name}`)), this.garmentBrowseOriginal];
-        } else this.selectedItems = this.selectedItems.filter(item => !this.categoryPattern(this.activeGarmentCategory!).test(`${item.category} ${item.slot || ''} ${item.name}`));
-        this.garmentBrowsingMode = false; this.activeGarmentCategory = null; this.interactionMode = 'normal'; this.publishMirrorState(); this.updateInteractionState(); this.voiceStatus = 'Selection cancelled. Your previous garment is restored.'; return;
-      }
-      if (/^(?:keep|select|confirm)(?: this| this one| these)?(?: pants| trousers| shoes| jacket| top| accessories)?$/.test(command)) {
-        this.garmentBrowsingMode = false; this.activeGarmentCategory = null; this.interactionMode = 'normal'; this.updateInteractionState(); this.voiceStatus = 'Selection kept.'; this.speak(this.voiceStatus); return;
-      }
-    }
-    const categoryCommand = command.match(/^(?:let me )?(?:change|browse|show me|try)\s+(?:my\s+)?(?:the\s+)?(pants|trousers|shoes|jacket|jackets|top|tops|shirt|accessories|accessory)$/);
-    if (categoryCommand) {
-      const category: GarmentCategory = /pants|trouser/.test(categoryCommand[1]) ? 'bottom' : /shoe/.test(categoryCommand[1]) ? 'shoes' : /jacket/.test(categoryCommand[1]) ? 'outerwear' : /accessor/.test(categoryCommand[1]) ? 'accessory' : 'top';
-      if (!this.archiveItemsLoaded) { this.pendingArchiveVoiceCommand = command; this.refreshArchiveItems(); return; }
-      this.startGarmentBrowsing(category); return;
-    }
-    if (/^(?:let me )?(?:see|show|open|browse|view)\s+(?:me\s+)?(?:my\s+)?(?:the\s+)?boards$/.test(command)) { this.openPersonalCarousel('boards'); return; }
-    if (/^(?:let me )?(?:see|show|open|browse|view)\s+(?:me\s+)?(?:my\s+)?(?:the\s+)?outfits$/.test(command)) { this.openPersonalCarousel('outfits'); return; }
-    if (/^(?:open|show|display|browse|view)\s+(?:my\s+)?(?:the\s+)?pieces$/.test(command)) {
-      this.beginArchiveSession(); this.closePersonalCarousel(); this.informationPanelOpen = true; this.archivePanelOpen = true; this.openArchiveView('items'); this.refreshArchiveItems(); return;
-    }
-
     if (/^(?:open|show|display)\s+(?:the\s+)?(?:information(?:\s+panel)?|info|details|sidebar|side panel)$/.test(command)) {
       this.informationPanelOpen = true;
-      this.updateInteractionState();
       this.voiceStatus = 'Information panel opened.';
       this.speak(this.voiceStatus);
       return;
@@ -1851,7 +1327,6 @@ export class TryOnComponent implements OnInit, AfterViewInit, OnDestroy {
 
     if (/^(?:close|hide|dismiss)\s+(?:the\s+)?(?:information(?:\s+panel)?|info|details|sidebar|side panel)$/.test(command)) {
       this.informationPanelOpen = false;
-      this.updateInteractionState();
       this.voiceStatus = 'Information panel closed.';
       this.speak(this.voiceStatus);
       return;
@@ -1914,26 +1389,31 @@ export class TryOnComponent implements OnInit, AfterViewInit, OnDestroy {
       return;
     }
 
-    if (/^(?:open|show|display|browse|view)\s+(?:my\s+)?(?:the\s+)?archive$/.test(command)) {
-      this.garmentBrowsingMode = false;
-      this.activeGarmentCategory = null;
-      this.openPersonalCarousel('archive');
+    if (/^(?:please\s+)?(?:open|show|display)\s+(?:(?:my|the)\s+)?(?:archive|pieces|items)$/.test(command)) {
+      this.informationPanelOpen = true;
+      this.archivePanelOpen = true;
+      this.closeRecommendations();
+      this.openArchiveView('items');
+      this.refreshArchiveItems();
       return;
     }
 
-    if (/^(?:please\s+)?(?:open|show|display|browse|view)\s+(?:(?:my|the)\s+)?(?:pieces|items)$/.test(command)) {
-      this.browseArchivePieces();
-      return;
-    }
-
-    if (/^(?:(?:please|hey)\s+)?(?:open|show|display|browse|view|ouvre|ouvrir|montre|montrez|affiche|affichez)\s+(?:(?:my|the|mes|les)\s+)?(?:outfits?|tenues?|looks?)$/.test(command)
+    if (/^(?:(?:please|hey)\s+)?(?:open|show|display|ouvre|ouvrir|montre|montrez|affiche|affichez)\s+(?:(?:my|the|mes|les|my)\s+)?(?:outfits?|tenues?|looks?)$/.test(command)
       || /^(?:my|mes|les)\s+(?:outfits?|tenues?|looks?)$/.test(command)) {
-      this.openPersonalCarousel('outfits');
+      this.informationPanelOpen = true;
+      this.archivePanelOpen = true;
+      this.closeRecommendations();
+      this.openArchiveView('outfits');
+      this.refreshArchiveItems();
       return;
     }
 
-    if (/^(?:open|show|display|browse|view)\s+(?:my\s+)?(?:the\s+)?boards$/.test(command)) {
-      this.openPersonalCarousel('boards');
+    if (/^(?:open|show|display)\s+(?:my\s+)?(?:the\s+)?boards$/.test(command)) {
+      this.informationPanelOpen = true;
+      this.archivePanelOpen = true;
+      this.openArchiveView('boards');
+      this.closeRecommendations();
+      this.refreshArchiveItems();
       this.voiceStatus = !this.archiveItemsLoaded
         ? 'Loading your archive boards…'
         : this.archiveBoards.length
@@ -1947,13 +1427,16 @@ export class TryOnComponent implements OnInit, AfterViewInit, OnDestroy {
       || command.match(/^(?:open|show|display|browse|view)\s+(?:my\s+)?(?:the\s+)?board\s+(.+)$/);
     if (boardCommand) {
       this.informationPanelOpen = true;
+      this.archivePanelOpen = true;
       this.closeRecommendations();
+      this.openArchiveView('boards');
       this.openArchiveBoardByName(boardCommand[1]);
       return;
     }
 
     if (/^(?:close|hide|dismiss)\s+(?:my\s+)?(?:the\s+)?archive$/.test(command)) {
-      this.closeArchiveBrowsing();
+      this.clearUnconfirmedArchivePreview();
+      this.archivePanelOpen = false;
       this.pendingArchiveViewPreview = null;
       this.voiceStatus = 'My archive closed.';
       this.speak(this.voiceStatus);
@@ -2210,7 +1693,7 @@ export class TryOnComponent implements OnInit, AfterViewInit, OnDestroy {
           ? response.outfits
           : [outfit, ...this.archiveOutfits.filter(existing => existing.id !== outfit.id)];
         this.savedLookKeys = new Set((response?.savedLooks || []).map((look: any) => look.key));
-          this.sockets.publish('archive:state:update', { userId });
+        this.sockets.publish('archive:state', response);
 
         if (destination.type === 'board') {
           this.saveArchiveBoardItem(save, destination.board, 'outfit', outfit.id, stateUrl, userId);
@@ -2565,12 +2048,10 @@ export class TryOnComponent implements OnInit, AfterViewInit, OnDestroy {
 
   private detectRecommendationSwipe(pose: NormalizedLandmark[], now: number): void {
     this.detectRaisedHandGesture(pose, now);
-    if (this.raisedHandProgress > 0 || now < this.dwellCooldownUntil) { this.swipeGestureTracks.clear(); return; }
-    const contextualBrowsing = this.garmentBrowsingMode || this.activeCarouselType !== null;
     const swipeItems = this.archivePanelOpen
       ? this.archiveSwipeEntries.filter(entry => entry.items.length > 0)
       : this.recommendationPanelOpen ? this.recommendedArchiveItems : [];
-    if (swipeItems.length === 0 && !contextualBrowsing) {
+    if (swipeItems.length === 0) {
       this.swipeGestureTracks.clear();
       this.gestureHandDetected = false;
       return;
@@ -2600,20 +2081,18 @@ export class TryOnComponent implements OnInit, AfterViewInit, OnDestroy {
         !track
         || now - track.startedAt > SWIPE_MAX_DURATION
         || Math.abs(y - track.startY) > 0.24
+        || x < track.lastX - 0.08
       ) {
         this.swipeGestureTracks.set(wristIndex, { startX: x, startY: y, lastX: x, startedAt: now });
         continue;
       }
 
       track.lastX = x;
-      if (Math.abs(x - track.startX) >= SWIPE_DISTANCE) {
+      if (x - track.startX >= SWIPE_DISTANCE) {
         this.lastRecommendationSwipeAt = now;
         this.swipeGestureTracks.clear();
-        const direction = x > track.startX ? 1 : -1;
-        if (this.activeCarouselType) this.navigateCarousel(direction);
-        else if (this.garmentBrowsingMode) this.previewGarmentAt(this.currentGarmentIndex + direction);
-        else if (this.archivePanelOpen) {
-          this.advanceArchiveItem(direction);
+        if (this.archivePanelOpen) {
+          this.advanceArchiveItem();
         } else {
           this.advanceRecommendation();
         }
@@ -2649,7 +2128,7 @@ export class TryOnComponent implements OnInit, AfterViewInit, OnDestroy {
     }
   }
 
-  private advanceArchiveItem(direction = 1): void {
+  private advanceArchiveItem(): void {
     const entries = this.archiveSwipeEntries;
     if (!entries.some(entry => entry.items.length > 0)) {
       return;
@@ -2667,8 +2146,13 @@ export class TryOnComponent implements OnInit, AfterViewInit, OnDestroy {
       : selectedIndex;
     let nextIndex = -1;
     for (let offset = 1; offset <= entries.length; offset += 1) {
-      const candidateIndex = currentIndex < 0 ? (direction > 0 ? offset - 1 : entries.length - offset) : (currentIndex + direction * offset + entries.length * 2) % entries.length;
-      if (candidateIndex !== currentIndex && entries[candidateIndex].items.length > 0) { nextIndex = candidateIndex; break; }
+      const candidateIndex = currentIndex < 0 ? offset - 1 : (currentIndex + offset) % entries.length;
+      if (candidateIndex !== currentIndex
+        && entries[candidateIndex].items.length > 0
+        && entries[candidateIndex].items.some(item => !this.confirmedArchiveItemIds.has(String(item.id)))) {
+        nextIndex = candidateIndex;
+        break;
+      }
     }
     if (nextIndex < 0) {
       this.gestureFeedback = entries.length === 1
@@ -2680,15 +2164,6 @@ export class TryOnComponent implements OnInit, AfterViewInit, OnDestroy {
     }
 
     this.previewArchiveEntryAt(nextIndex);
-    const nextEntry = entries[nextIndex];
-    if (this.activeInformationContent && ['piece', 'outfit'].includes(this.activeInformationContent.type) && nextEntry) {
-      this.activeInformationContent = {
-        type: nextEntry.type === 'outfit' ? 'outfit' : 'piece',
-        id: nextEntry.id.replace(/^(garment|outfit):/, ''),
-        name: nextEntry.name
-      };
-      this.updateInteractionState();
-    }
   }
 
   private advanceRecommendation(): void {
@@ -2767,21 +2242,7 @@ export class TryOnComponent implements OnInit, AfterViewInit, OnDestroy {
       source: 'desktop',
       selectedItems: this.selectedItems,
       cameraRequested,
-      launch: false,
-      informationPanelOpen: this.informationPanelOpen,
-      informationPanelPosition: this.informationPanelPosition,
-      currentInteractionMode: this.interactionMode,
-      activeGarmentCategory: this.activeGarmentCategory,
-      garmentBrowsingMode: this.garmentBrowsingMode,
-      currentGarmentIndex: this.currentGarmentIndex,
-      activeCarouselType: this.activeCarouselType,
-      activeCarouselItemId: this.activeCarouselItemId,
-      carouselIndex: this.carouselIndex,
-      selectedBoardId: this.activeInformationContent?.type === 'board' ? this.activeInformationContent.id : null,
-      selectedOutfitId: this.activeInformationContent?.type === 'outfit' ? this.activeInformationContent.id : null,
-      selectedPieceId: this.activeInformationContent?.type === 'piece' ? this.activeInformationContent.id : null,
-      lastVoiceCommand: this.lastVoiceCommand,
-      updatedAt: Date.now()
+      launch: false
     });
   }
 
@@ -2847,17 +2308,7 @@ export class TryOnComponent implements OnInit, AfterViewInit, OnDestroy {
         const pendingCommand = this.pendingArchiveVoiceCommand;
         this.pendingArchiveVoiceCommand = null;
         if (pendingCommand) {
-          this.handleVoiceCommand(pendingCommand);
-        }
-        if (this.activeCarouselType) {
-          const carouselIndex = this.carouselItems.findIndex(item => item.id === this.activeCarouselItemId);
-          if (carouselIndex >= 0) this.carouselIndex = carouselIndex;
-          else this.activeCarouselItemId = this.carouselItems[this.carouselIndex]?.id || null;
-        }
-        if (this.pendingOpenEntity) {
-          const entity = this.pendingOpenEntity; this.pendingOpenEntity = null;
-          const opened = this.openSharedEntity(entity.type, entity.id, entity.requestId);
-          if (opened !== null && entity.requestId) this.acknowledgeOpenEntity(entity.requestId, opened);
+          this.handleVoiceItemCommand(pendingCommand);
         }
         const pendingSaveItemQuery = this.pendingArchiveSaveItemQuery;
         this.pendingArchiveSaveItemQuery = null;
@@ -3082,11 +2533,6 @@ export class TryOnComponent implements OnInit, AfterViewInit, OnDestroy {
 
   private speak(_message: string): void {
     return;
-  }
-
-  private authorizeVoiceReply(): void {
-    this.voiceReplyExpiresAt = Date.now() + 15_000;
-    this.voiceSpokenForCommand = false;
   }
 
   private describeVoiceError(error: string): string {
