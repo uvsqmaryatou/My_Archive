@@ -14,6 +14,7 @@ describe('ItemPreviewComponent', () => {
 
     fixture = TestBed.createComponent(ItemPreviewComponent);
     component = fixture.componentInstance;
+    component.self = { name: 'Test item', image: 'test.png', selected: false } as any;
     fixture.detectChanges();
   });
 

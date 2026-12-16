@@ -2524,3 +2524,44 @@ body:has(.try-on-page) {
     width: calc(50% - 18px);
   }
 }
+
+/* Archive carousel uses the same translucent ivory glass as the information panel. */
+.try-on-details { background: rgba(250,250,247,.72); backdrop-filter: blur(14px); }
+.active-selection-card { border-bottom: 1px solid #deded9; margin-bottom: 14px; padding: 0 0 12px; }
+.active-selection-card > strong { display: block; font: 18px Georgia, serif; margin-top: 5px; }
+.archive-detail-controls { display: flex; gap: 7px; margin-top: 12px; }
+.mirror-archive-board.is-active { background: #e5e8dc; border-color: #7f896d; box-shadow: inset 0 0 0 1px #7f896d; }
+.mirror-carousel { align-items: center; background: rgba(250,250,247,.58); border: 1px solid rgba(255,255,255,.5); box-shadow: 0 18px 55px rgba(27,29,25,.12); color: #292a25; display: flex; flex-direction: column; inset: 14% 12%; justify-content: center; padding: clamp(18px, 4vw, 58px); position: absolute; z-index: 7; backdrop-filter: blur(14px); animation: carousel-enter .38s ease both; }
+.mirror-carousel.is-closing { animation: carousel-collapse .48s cubic-bezier(.55,0,.8,.35) both; pointer-events: none; transform-origin: 100% 50%; }
+.try-on-page[data-panel-position="left"] .mirror-carousel.is-closing { animation-name: carousel-collapse-left; transform-origin: 0 50%; }
+.try-on-page[data-panel-position="top"] .mirror-carousel.is-closing { animation-name: carousel-collapse-top; transform-origin: 50% 0; }
+.try-on-page[data-panel-position="bottom"] .mirror-carousel.is-closing { animation-name: carousel-collapse-bottom; transform-origin: 50% 100%; }
+.carousel-heading { align-items: center; display: flex; justify-content: space-between; position: absolute; right: 22px; top: 18px; left: 22px; }
+.carousel-heading button { background: none; border: 0; color: #373831; cursor: pointer; font-size: 27px; }
+.mirror-carousel > .try-on-kicker { color: #77796f; }
+.carousel-cards { align-items: center; display: flex; gap: clamp(8px, 2vw, 26px); justify-content: center; max-width: 100%; }
+.carousel-arrow { background: rgba(250,250,247,.42); border: 1px solid rgba(95,98,86,.32); border-radius: 50%; color: #45473f; cursor: pointer; flex: 0 0 40px; font-size: 26px; height: 40px; }
+.carousel-card { background: rgba(250,250,247,.55); border: 1px solid rgba(112,115,103,.24); color: #292a25; cursor: pointer; display: grid; max-width: min(22vw, 330px); min-width: 145px; padding: 0; text-align: left; transition: transform .25s ease, opacity .25s ease, border-color .25s ease; opacity: .72; }
+.carousel-card.selected { background: rgba(255,255,255,.84); border-color: #898e7b; opacity: 1; transform: scale(1.06); }
+.carousel-card img { height: min(42vh, 380px); object-fit: cover; width: 100%; }
+.carousel-card-copy { display: grid; gap: 7px; padding: 15px; }
+.carousel-card-copy strong { font: 20px Georgia, serif; }
+.carousel-card-copy small, .carousel-footer span { color: #77796f; font-size: 10px; }
+.carousel-footer { align-items: center; display: flex; justify-content: space-between; margin-top: 18px; width: min(700px, 100%); }
+.carousel-footer button { background: #292a25; border: 0; color: #fff; cursor: pointer; font-size: 9px; letter-spacing: .12em; padding: 11px 20px; }
+.carousel-footer button:disabled { opacity: .4; }
+.carousel-empty { color: #686a62; }
+@keyframes carousel-enter { from { opacity: 0; transform: scale(.94) translateY(10px); } to { opacity: 1; transform: scale(1) translateY(0); } }
+@keyframes carousel-collapse { to { opacity: 0; transform: scale(.88) translate(12vw, 0); } }
+@keyframes carousel-collapse-left { to { opacity: 0; transform: scale(.88) translate(-12vw, 0); } }
+@keyframes carousel-collapse-top { to { opacity: 0; transform: scale(.88) translateY(-8vh); } }
+@keyframes carousel-collapse-bottom { to { opacity: 0; transform: scale(.88) translateY(8vh); } }
+@media (max-width: 700px) {
+  .mirror-carousel { inset: 17% 5%; padding: 35px 8px 18px; }
+  .carousel-cards { gap: 5px; }
+  .carousel-card { min-width: 0; max-width: 58vw; }
+  .carousel-card:not(.selected) { display: none; }
+  .carousel-card.selected { max-width: 58vw; }
+  .carousel-card img { height: 32vh; }
+  .carousel-card-copy strong { font-size: 16px; }
+}

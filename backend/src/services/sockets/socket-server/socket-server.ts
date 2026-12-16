@@ -13,7 +13,20 @@ const MirrorSnapshot = mongoose.models.MirrorSnapshot || mongoose.model('MirrorS
   cameraRequested: { type: Boolean, default: false },
   launch: { type: Boolean, default: false },
   outfitIndex: Number,
+  activeGarmentCategory: String,
+  garmentBrowsingMode: Boolean,
+  currentGarmentIndex: Number,
+  activeCarouselType: String,
+  activeCarouselItemId: String,
+  carouselIndex: Number,
+  selectedBoardId: String,
+  selectedOutfitId: String,
+  informationPanelOpen: Boolean,
+  informationPanelPosition: { type: String, enum: ['right', 'left', 'top', 'bottom'], default: 'right' },
+  currentInteractionMode: String,
+  lastVoiceCommand: String,
   updatedAt: Number,
+  clientUpdatedAt: Number,
   source: String
 }, { versionKey: false, collection: 'mirror_snapshots' }));
 
@@ -21,7 +34,15 @@ const MirrorSnapshot = mongoose.models.MirrorSnapshot || mongoose.model('MirrorS
 export class SocketServer {
   private logger: Logger = new Logger();
   public io!: io.Server;
-  private mirrorState: any = { selectedItems: [], cameraRequested: false, launch: false, updatedAt: 0 };
+  private mirrorState: any = {
+    selectedItems: [], cameraRequested: false, launch: false, updatedAt: 0,
+    informationPanelOpen: true, informationPanelPosition: 'right', currentInteractionMode: 'normal',
+    garmentBrowsingMode: false, activeGarmentCategory: null, activeCarouselType: null,
+    currentGarmentIndex: -1, carouselIndex: 0, selectedBoardId: null, selectedOutfitId: null
+  };
+  private desktopSockets = new Set<string>();
+  private archiveRevisions = new Map<string, number>();
+  private pendingMirrorCommands = new Map<string, { requester: string; targets: Set<string>; timer: NodeJS.Timeout }>();
 
   constructor() {
   }
@@ -102,6 +123,17 @@ export class SocketServer {
    * @param {io.Socket} socket
    */
   private onDisconnecting(socket: io.Socket): void {
+    socket.on('disconnect', () => {
+      this.desktopSockets.delete(socket.id);
+      for (const [requestId, pending] of this.pendingMirrorCommands) {
+        pending.targets.delete(socket.id);
+        if (!pending.targets.size) {
+          clearTimeout(pending.timer);
+          this.pendingMirrorCommands.delete(requestId);
+          this.io.to(pending.requester).emit('mirror:command:ack', { requestId, received: false, error: 'mirror-unavailable' });
+        }
+      }
+    });
     socket.on('disconnecting', (reason: any) => {
       this.logger.debug('disconnecting');
     });
@@ -116,12 +148,18 @@ export class SocketServer {
     socket.on('client:event', (data: any) => {
       if (!data || typeof data.event !== 'string') return;
       if (data.event === 'mirror:join') {
+        const role = data.data?.role;
+        if (role === 'desktop') this.desktopSockets.add(socket.id);
+        else if (role === 'mobile') this.desktopSockets.delete(socket.id);
         socket.emit('mirror:state', this.mirrorState);
+        if (typeof data.data?.userId === 'string') void this.emitArchiveState(data.data.userId, socket.id);
         return;
       }
       if (data.event === 'mirror:state:update' && data.data && typeof data.data === 'object') {
+        const clientUpdatedAt = Number(data.data.updatedAt) || 0;
+        if (clientUpdatedAt && clientUpdatedAt < Number(this.mirrorState.clientUpdatedAt || 0)) return;
         const launch = data.data.launch === true;
-        this.mirrorState = { ...this.mirrorState, ...data.data, launch: false, updatedAt: Date.now() };
+        this.mirrorState = { ...this.mirrorState, ...data.data, launch: false, clientUpdatedAt: clientUpdatedAt || Date.now(), updatedAt: Date.now() };
         void MirrorSnapshot.updateOne({ _id: 'shared-mirror' }, { $set: this.mirrorState }, { upsert: true }).catch(error => {
           this.logger.error('Could not persist shared mirror state', error);
         });
@@ -129,32 +167,31 @@ export class SocketServer {
         return;
       }
       if (data.event === 'mirror:command' && data.data && typeof data.data === 'object') {
-        this.io.emit('mirror:command', data.data);
+        const command = data.data;
+        if (command.action !== 'open-entity') {
+          this.io.emit('mirror:command', command);
+          return;
+        }
+        const requestId = typeof command.requestId === 'string' ? command.requestId : '';
+        const userId = typeof command.userId === 'string' ? command.userId : 'default';
+        const entityType = command.entityType;
+        const entityId = typeof command.entityId === 'string' ? command.entityId : '';
+        if (!requestId || !entityId || !['piece', 'outfit', 'board'].includes(entityType)) return;
+        if (this.pendingMirrorCommands.has(requestId)) return;
+        void this.validateAndForwardOpen(socket, { requestId, userId, entityType, entityId });
+        return;
+      }
+      if (data.event === 'mirror:command:ack' && data.data && typeof data.data.requestId === 'string') {
+        const pending = this.pendingMirrorCommands.get(data.data.requestId);
+        if (!pending || !pending.targets.has(socket.id)) return;
+        clearTimeout(pending.timer);
+        this.pendingMirrorCommands.delete(data.data.requestId);
+        this.io.to(pending.requester).emit('mirror:command:ack', { requestId: data.data.requestId, received: data.data.received === true, error: data.data.received === true ? undefined : 'entity-not-found' });
         return;
       }
       if (data.event === 'archive:state:update' && data.data && typeof data.data === 'object') {
         const userId = typeof data.data.userId === 'string' ? data.data.userId : 'default';
-        const state = data.data.state || {};
-        const updates: Record<string, unknown> = {};
-        for (const field of ['likedIds', 'savedItemIds', 'wardrobeItemIds']) {
-          if (Array.isArray(state[field])) updates[field] = [...new Set((state[field] as unknown[]).filter((id): id is string => typeof id === 'string'))];
-        }
-        if (Array.isArray(state.boards) && state.boards.every((board: unknown) => {
-          if (!board || typeof board !== 'object' || Array.isArray(board)) return false;
-          const value = board as Record<string, unknown>;
-          return typeof value.id === 'string'
-            && typeof value.name === 'string'
-            && Array.isArray(value.itemIds)
-            && value.itemIds.every((itemId: unknown) => typeof itemId === 'string')
-            && (!Array.isArray(value.items) || value.items.every((item: any) => item && ['garment', 'outfit', 'look'].includes(item.entityType) && typeof item.entityId === 'string'));
-        })) {
-          updates.boards = state.boards;
-        }
-        if (Object.keys(updates).length) {
-          void UserArchive.findByIdAndUpdate(userId, { $set: updates, $setOnInsert: { _id: userId } }, { upsert: true, new: true, setDefaultsOnInsert: true })
-            .lean().then(saved => this.io.emit('archive:state', saved))
-            .catch(error => this.logger.error('Could not persist shared archive state', error));
-        }
+        void this.emitArchiveState(userId);
         return;
       }
       if (data.event === 'archive:save-look' && data.data && Array.isArray(data.data.itemIds)) {
@@ -170,13 +207,52 @@ export class SocketServer {
             _id: `mirror-outfit-${createHash('sha1').update(key).digest('hex').slice(0, 20)}`,
             userId, legacyKey: key, name: look.title.slice(0, 100), description: 'Saved from the Smart Mirror', garmentIds: ids, coverImage: items[0].image,
           } }, { upsert: true, new: true, setDefaultsOnInsert: true });
-          const saved = await UserArchive.findByIdAndUpdate(userId, { $addToSet: { savedLooks: look }, $setOnInsert: { _id: userId } }, { upsert: true, new: true, setDefaultsOnInsert: true }).lean();
-          this.io.emit('archive:state', { ...saved, savedOutfitId: outfit._id });
+          await UserArchive.findByIdAndUpdate(userId, { $addToSet: { savedLooks: look }, $setOnInsert: { _id: userId } }, { upsert: true, new: true, setDefaultsOnInsert: true }).lean();
+          await this.emitArchiveState(userId);
         }).catch(error => this.logger.error('Could not save mirror look', error));
         return;
       }
       this.io.emit(data.event, data.data);
     });
+  }
+
+  private async emitArchiveState(userId: string, socketId?: string): Promise<void> {
+    const revision = socketId ? undefined : (this.archiveRevisions.get(userId) || 0) + 1;
+    if (revision !== undefined) this.archiveRevisions.set(userId, revision);
+    try {
+      const [archive, outfits] = await Promise.all([
+        UserArchive.findById(userId).lean(),
+        UserOutfit.find({ userId }).sort({ updatedAt: -1 }).lean()
+      ]);
+      if (revision !== undefined && this.archiveRevisions.get(userId) !== revision) return;
+      const state = { ...(archive || { _id: userId, likedIds: [], savedItemIds: [], wardrobeItemIds: [], savedLooks: [], boards: [] }), userId, outfits: outfits.map((item: any) => ({ ...item, id: String(item._id) })) };
+      if (socketId) this.io.to(socketId).emit('archive:state', state);
+      else this.io.emit('archive:state', state);
+    } catch (error) { this.logger.error('Could not load shared archive state', error); }
+  }
+
+  private async validateAndForwardOpen(socket: io.Socket, request: { requestId: string; userId: string; entityType: string; entityId: string }): Promise<void> {
+    try {
+      const { entityType, entityId, userId, requestId } = request;
+      const exists = entityType === 'piece'
+        ? Boolean(await ArchiveContent.exists({ _id: entityId, type: 'garment' }))
+        : entityType === 'outfit'
+          ? Boolean(await UserOutfit.exists({ _id: entityId, userId }))
+          : Boolean(await UserArchive.exists({ _id: userId, 'boards.id': entityId }));
+      if (!exists) { socket.emit('mirror:command:ack', { requestId, received: false, error: 'entity-not-found' }); return; }
+      const targets = new Set([...this.desktopSockets].filter(id => id !== socket.id));
+      if (!targets.size) { socket.emit('mirror:command:ack', { requestId, received: false, error: 'mirror-unavailable' }); return; }
+      const timer = setTimeout(() => {
+        this.pendingMirrorCommands.delete(requestId);
+        this.io.to(socket.id).emit('mirror:command:ack', { requestId, received: false, error: 'mirror-timeout' });
+      }, 12000);
+      this.pendingMirrorCommands.set(requestId, { requester: socket.id, targets, timer });
+      const command = { action: 'open-entity', entityType, entityId, requestId, userId };
+      for (const target of targets) this.io.to(target).emit('mirror:command', command);
+    } catch (error) {
+      this.logger.error('Could not validate mirror open request', error);
+      socket.emit('mirror:command:ack', { requestId: request.requestId, received: false, error: 'entity-not-found' });
+    }
   }
   //#endregion Private methods
   // --------------------------------
